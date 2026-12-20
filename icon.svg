@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="36" height="36" viewBox="0 0 36 36" role="img" aria-label="Qwen4 GPU service">
+  <rect x="4.75" y="7.5" width="26.5" height="18.5" rx="3.6" fill="none" stroke="#2f6fe0" stroke-width="2.4"/>
+  <path d="M11 26v3.6M16 26v3.6M20 26v3.6M25 26v3.6" fill="none" stroke="#2f6fe0" stroke-width="2.2" stroke-linecap="round"/>
+  <path d="M18 10.9v5.7" fill="none" stroke="#2f6fe0" stroke-width="2.6" stroke-linecap="round"/>
+  <path d="M14.1 14.8a4.9 4.9 0 1 0 7.8 0" fill="none" stroke="#2f6fe0" stroke-width="2.6" stroke-linecap="round"/>
+</svg>

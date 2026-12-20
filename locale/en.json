@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Qwen4 service",
+    "description": "Loads and unloads the local Qwen4-35B-A3B vLLM server on 127.0.0.1:8100 from agent tools. Choose single-GPU mode (GPU 0 or 1) or dual-GPU TP=2. The tools wait for /health, report mode/PID/GPU memory and log tail, and refuse to kill unrelated processes. Loading takes about 5-6 minutes; unloading interrupts active generation."
+  }
+}

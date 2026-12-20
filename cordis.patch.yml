@@ -1,0 +1,35 @@
+# Qwen4 model service: load/unload the local vLLM server on 8100.
+# The Host row adds three tools to the standard agent preset (idempotent):
+# qwen4_load, qwen4_unload, qwen4_status.
+- insert:
+    - id: qwen4-service
+      name: '@local/qwen4-service'
+      config:
+        ensurePreset: true
+        # vLLM launcher used on this machine.
+        serveScript: /data/qwen4/serve_qwen4.sh
+        serveShell: /bin/bash
+        modelDir: /data/models/Qwen4-35B-A3B-Uncensored-FP8/fp8
+        modelName: Qwen4-35B-A3B-FP8
+        port: 8100
+        context: 1048576
+        mtp: 3
+        indexShare: true
+        gpuMemory: 0.90
+        seqs: 4
+        batchTokens: 4096
+        moeBackend: auto
+        pleGpu: false
+        ssdOffload: false
+        # dual mode uses these two GPUs; single mode uses the tool's `gpu` arg.
+        dualGpus:
+          - 0
+          - 1
+        logDir: /data/qwen4
+        stateFile: /home/hong/.dsh/qwen4-service/state.json
+        # Loading this model takes ~5-6 minutes; wait for /health by default.
+        waitSeconds: 480
+        unloadWaitSeconds: 60
+        tailLines: 8
+        # Extra free VRAM required before starting, beyond gpuMemory * total.
+        gpuHeadroomMiB: 2048
