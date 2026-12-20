@@ -1,11 +1,9 @@
-# Qwen4 model service: load/unload the local vLLM server on 8100.
-# The Host row adds three tools to the standard agent preset (idempotent):
-# qwen4_load, qwen4_unload, qwen4_status.
+# Qwen4 model service: composer-dock pill + panel that loads/unloads the local
+# vLLM server on 8100, with single-GPU / dual-TP selection and live progress.
 - insert:
     - id: qwen4-service
       name: '@local/qwen4-service'
       config:
-        ensurePreset: true
         # vLLM launcher used on this machine.
         serveScript: /data/qwen4/serve_qwen4.sh
         serveShell: /bin/bash

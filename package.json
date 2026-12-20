@@ -1,17 +1,19 @@
 {
   "name": "@local/qwen4-service",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "private": true,
-  "description": "Load and unload the local Qwen4-35B-A3B vLLM service: single-GPU or dual-GPU TP.",
+  "description": "Shows a Qwen4 model-service pill in the composer dock and lets you load/unload the local vLLM server (single GPU or dual TP=2).",
   "type": "module",
   "exports": {
     ".": "./index.js",
+    "./client": "./client.js",
     "./locale/*.json": "./locale/*.json",
     "./icon": "./icon.svg"
   },
   "files": [
     "README.md",
     "index.js",
+    "client.js",
     "lib",
     "tools",
     "cordis.patch.yml",
@@ -21,6 +23,13 @@
   "dsh": {
     "bundle": {
       "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web",
+      "immediately": true,
+      "inject": [
+        "@deepseek-ai/dsh-client-ui-conversation"
+      ]
     }
   },
   "scripts": {

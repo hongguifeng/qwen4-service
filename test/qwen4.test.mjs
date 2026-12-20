@@ -1,14 +1,19 @@
 import assert from 'node:assert/strict';
+import { mkdtemp, writeFile } from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
 import { test } from 'node:test';
 
 import {
   buildServiceEnv,
+  inspectService,
   parseLoadArgs,
+  parseStartupProgress,
   parseStatusArgs,
   parseUnloadArgs,
   resolveConfig,
 } from '../lib/qwen4.js';
-import { apply } from '../index.js';
+import { apply, LOAD_PATH, STATUS_PATH, UNLOAD_PATH } from '../index.js';
 
 test('resolveConfig fills defaults and clamps bad values', () => {
   const config = resolveConfig({ port: 99999, waitSeconds: -3, gpuMemory: 0.1, dualGpus: [0] });
@@ -100,22 +105,128 @@ test('buildServiceEnv maps mode to GPU/TP variables', () => {
   assert.equal(dual.QWEN_TP, '2');
 });
 
-test('toolOnly plugin registers the three tools and rejects bad load args without side effects', async () => {
-  const registered = [];
+test('parseStartupProgress follows shard / warmup / HTTP milestones', () => {
+  const log = [
+    'INFO Initializing a V1 LLM engine',
+    'INFO Loading model from scratch...',
+    'Loading safetensors checkpoint shards:  50% Completed | 16/33 [00:45<00:45, 2.00s/it]',
+    'INFO Loading weights took 100.00 seconds',
+    'Loading safetensors checkpoint shards: 100% Completed | 33/33 [00:24<00:00, 1.3it/s]',
+    'INFO Loading weights took 24.90 seconds',
+    'INFO Graph capturing finished in 7 secs',
+    'INFO Warmed up Qwen4Exp QSA decode kernels',
+    'INFO Application startup complete.',
+  ].join('\n');
+  const mid = parseStartupProgress(log, 'starting');
+  assert.equal(mid.stage, 'http');
+  assert.equal(mid.percent, 99);
+  assert.match(parseStartupProgress(log.split('\n').slice(0, 3).join('\n'), 'starting').stage, /weights/);
+  assert.equal(parseStartupProgress('', 'running').percent, 100);
+  const first = parseStartupProgress('Loading safetensors checkpoint shards:  50% Completed | 16/33 [00:45<00:45]', 'starting');
+  assert.equal(first.stage, 'weights');
+  assert.equal(first.shardsDone, 16);
+  assert.equal(first.shardsTotal, 33);
+});
+
+test('Host registers authenticated routes and rejects a bad load body without side effects', async () => {
+  const routes = new Map();
+  const cleaned = [];
   const ctx = {
-    tools: {
-      register(definition) {
-        registered.push(definition);
-        return () => {};
+    connection: {
+      fetch: {
+        register(route) {
+          routes.set(route.path, route);
+          return () => { cleaned.push(route.path); };
+        },
       },
+    },
+    effect(fn) {
+      return fn();
     },
     logger: () => ({ info() {}, warn() {}, error() {} }),
   };
-  apply(ctx, { toolOnly: true });
-  assert.deepEqual(registered.map((tool) => tool.name).sort(), ['qwen4_load', 'qwen4_status', 'qwen4_unload']);
-  const load = registered.find((tool) => tool.name === 'qwen4_load');
-  assert.equal(load.parameters.properties.mode.enum.join(','), 'single,dual');
-  const result = await load.execute({ mode: 'nope' }, { signal: new AbortController().signal });
-  assert.equal(result.ok, false);
-  assert.equal(result.code, 'invalid_arguments');
+  apply(ctx, { port: 8100 });
+  assert.deepEqual([...routes.keys()].sort(), [LOAD_PATH, STATUS_PATH, UNLOAD_PATH].sort());
+  assert.deepEqual(routes.get(STATUS_PATH).methods, ['GET']);
+  assert.deepEqual(routes.get(LOAD_PATH).methods, ['POST']);
+
+  const request = new Request('http://127.0.0.1:3080/api/qwen4.load', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ mode: 'invalid-mode' }),
+  });
+  const response = await routes.get(LOAD_PATH).fetch(request);
+  assert.equal(response.status, 400);
+  const payload = await response.json();
+  assert.equal(payload.ok, false);
+  assert.equal(payload.code, 'invalid_arguments');
+
+  const unloadResponse = await routes.get(UNLOAD_PATH).fetch(new Request('http://127.0.0.1:3080/api/qwen4.unload', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ wait_seconds: 999 }),
+  }));
+  assert.equal(unloadResponse.status, 400);
+  assert.equal((await unloadResponse.json()).code, 'invalid_arguments');
+});
+
+
+test('a dead starting state is reported as failed, not as stopped', async () => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'qwen4-state-'));
+  const stateFile = path.join(dir, 'state.json');
+  await writeFile(stateFile, JSON.stringify({
+    version: 1,
+    status: 'starting',
+    pid: 999999,
+    mode: 'single',
+    gpus: [1],
+    tp: 1,
+    port: 65530,
+    model: 'Qwen4-test',
+    startedAt: new Date().toISOString(),
+    logPath: path.join(dir, 'missing.log'),
+  }));
+  const config = resolveConfig({ port: 65530, stateFile, logDir: dir });
+  const { service } = await inspectService(config, { tailLines: 0 });
+  assert.equal(service.status, 'failed');
+  assert.equal(service.running, false);
+  assert.equal(service.healthy, false);
+});
+
+test('client module registers its locale and composer-dock slot', async () => {
+  const definitions = [];
+  const previousWindow = globalThis.window;
+  globalThis.window = { __ModuleLoader__: { load(definition) { definitions.push(definition); } } };
+  try {
+    await import('../client.js?test=1');
+  } finally {
+    if (previousWindow === undefined) delete globalThis.window;
+    else globalThis.window = previousWindow;
+  }
+  assert.equal(definitions.length, 1);
+  const definition = definitions[0];
+  assert.equal(definition.id, '@local/qwen4-service');
+  const plugin = definition.factory((name) => {
+    if (name === 'react') return { createElement() {} };
+    if (name === 'react-dom') return { createPortal() {} };
+    return {};
+  });
+  assert.deepEqual([...plugin.inject].sort(), ['locale', 'slots']);
+  const locales = [];
+  const slots = [];
+  plugin.apply({
+    effect(fn) { const dispose = fn(); return dispose; },
+    locale: { register(namespace, dictionaries) { locales.push({ namespace, dictionaries }); return () => {}; } },
+    slots: {
+      inject(name, callback) { slots.push({ injected: name }); return callback(); },
+      register(options) { slots.push({ registered: options }); return () => {}; },
+    },
+  });
+  assert.equal(locales.length, 1);
+  assert.equal(locales[0].namespace, 'qwen4Service');
+  assert.ok(locales[0].dictionaries.en['pill.aria']);
+  assert.ok(locales[0].dictionaries.zh['panel.title']);
+  assert.ok(slots.some((entry) => entry.injected === 'conversation.composer.dock'));
+  assert.ok(slots.some((entry) => entry.registered?.name === 'conversation.composer.dock'
+    && entry.registered?.id === 'qwen4-service' && entry.registered?.locale === 'qwen4Service'));
 });

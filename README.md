@@ -1,76 +1,90 @@
 # Qwen4 模型服务（@local/qwen4-service）
 
-给 DSH agent 三个工具，用来加载和卸载本机 `127.0.0.1:8100` 上的 Qwen4-35B-A3B vLLM 服务：
+在 Harness Web UI 输入框下方的 **composer dock** 增加一个 Qwen4 状态小胶囊（和 GPU 温度胶囊相邻）。
+点开后是模型服务面板：显示当前已加载模型的名称、上下文大小、模式/GPU、MTP、PID、显存、日志，
+并提供**加载 / 卸载**、单卡（GPU 0 或 1）或双卡 TP=2 的选择，以及加载过程进度。
 
-| 工具 | 作用 |
+这是给**人手动操作**的 UI 插件，不向 agent 注册工具；模型加载/卸载由页面按钮触发。
+`tools/qwen4ctl.mjs` 只是同底层逻辑的命令行入口，方便调试。
+
+## 界面
+
+### composer dock 胶囊
+
+| 状态 | 显示 |
 |---|---|
-| `qwen4_load` | 启动服务。`mode=single` 用单卡，可指定 `gpu`（0 或 1）；`mode=dual` 用双卡 TP=2；默认等待 `/health` |
-| `qwen4_unload` | 停止服务，等待端口关闭、显存释放；正在生成的请求会被中断 |
-| `qwen4_status` | 只读查询：运行/健康状态、单卡或双卡、GPU、TP、PID、端口、显存、最近日志 |
+| 已加载 | `Qwen4 双卡 · 1M` / `Qwen4 单卡 1 · 1M`；鼠标悬停看模式、上下文、API |
+| 加载中 | `Qwen4 加载中 34%` |
+| 未加载 | `Qwen4 未加载` |
+| 异常 / 启动失败 / 端口占用 | 对应红色状态 |
+| 插件读不到状态 | `Qwen4 离线` |
 
-> 这是 **Host-only 工具插件**，没有 Web 按钮；由 agent 按用户要求调用。插件本身不改模型权重，只是
-> 调用现有的 `/data/qwen4/serve_qwen4.sh`，并复用已合入的本地 vLLM 栈。
+### 面板
 
-## 工具参数
+- **模型信息**：已加载时显示模型名、上下文（如 `1,048,576 (1M)`）、模式（`双卡 TP=2（GPU 0,1）` 或
+  `单卡 GPU 1`）、服务地址/PID、MTP、目标 GPU 显存、模型路径、日志路径。
+- **启动进度**：加载中显示真实日志驱动的阶段和百分比：
+  - 启动进程 → 初始化推理引擎 → 加载主模型权重（含 `n/33 分片`）→ 加载 MTP 权重 →
+    捕获 CUDA Graph → 预热 Qwen4 内核 → 启动 HTTP 服务 → 就绪；
+  - 进度条下方有已用时间和“首次加载约需 5–6 分钟”的提示；同时显示最近几行日志。
+  - 进度是**按 vLLM 日志里程碑估算**的，不是精确 ETA；`/health` 返回 200 后固定为 100%。
+- **模式选择**：三个按钮——单卡 GPU0、单卡 GPU1、双卡 TP=2。
+  - 未加载时可切换；运行中/加载中时锁定，并提示“先卸载再切换”。
+- **加载 / 卸载**：
+  - 未加载/失败：主按钮“加载到 GPU N”或“加载双卡 TP=2”；
+  - 运行中：危险按钮“卸载”，二次确认后执行，会中断正在生成的请求；
+  - 加载中：可“停止加载”，同样二次确认；
+  - 卸载等待端口关闭和显存释放，通常约 10 秒。
+- **反馈**：请求失败（GPU 显存不足、端口被其他进程占用、启动失败等）显示 Host 返回的错误与最近日志；
+  失败后可以重试。
+- 关闭面板不会停止加载；胶囊继续显示进度，直到就绪或失败。
 
-### `qwen4_load`
+## 模型与上下文信息
 
-| 参数 | 必填 | 说明 |
-|---|---|---|
-| `mode` | 是 | `single`：单卡；`dual`：双卡 TP=2（GPU 0,1） |
-| `gpu` | 否 | 仅 `single` 有效；GPU 序号（本机 0 或 1；默认 0） |
-| `wait` | 否 | 默认 `true`，等待 `/health`；`false` 立即返回（服务继续后台加载） |
-| `wait_seconds` | 否 | 等待上限，0–720 秒；默认 480；超时后进程继续加载，返回 `code: starting` |
+模型信息优先来自当前服务的 `/v1/models`（`id`、`root`、`max_model_len`），并在服务未就绪时从
+启动状态/配置补齐（模型名、上下文、MTP、GPU、端口）。因此：
 
-加载比卸载慢得多：本机冷加载大约 **5–6 分钟**。如果服务已在运行或仍在加载，`qwen4_load`
-返回 `code: already_running`；要切换单卡/双卡，先调用 `qwen4_unload`。
+- 运行中显示的是实际加载的模型名、上下文和路径；
+- 加载中显示待加载的目标信息 + 进度；
+- 未加载时显示配置的目标模型/上下文（标题为“待加载模型”）。
 
-### `qwen4_unload`
+## 数据与安全
 
-| 参数 | 必填 | 说明 |
-|---|---|---|
-| `wait_seconds` | 否 | 等待退出的上限，0–180 秒；默认 60；0 表示只发 SIGTERM 不等待 |
+- Host 路由注册在 Connection 的 **`/api` 认证围栏**内，只有已认证的本机页面能调用：
+  - `GET /api/qwen4.status`
+  - `POST /api/qwen4.load` `{mode:"single",gpu:0|1}` 或 `{mode:"dual"}`
+  - `POST /api/qwen4.unload` `{wait_seconds?: N}`
+- 启动前会检查：目标 GPU 是否存在、空闲显存是否足够（`gpuMemory * total + gpuHeadroomMiB`）、
+  端口是否被占用。`load` 接口立即返回，页面轮询状态；`unload` 会等待进程退出。
+- 停止时只操作监听 8100 或状态文件记录的 **vLLM/Qwen4** 进程；如果 8100 被其他进程占用，
+  会报告 `port_in_use`，不会误杀。
+- 插件不修改权重、量化、KV cache 或 vLLM 源码；沿用本机现有 Qwen4 栈。
+- 状态文件：`/home/hong/.dsh/qwen4-service/state.json`（0600）；日志：
+  `/data/qwen4/qwen4-plugin-<mode>[-gpuN]-<时间>.log`。
 
-先发 `SIGTERM`；超时后对进程组发 `SIGKILL`。不会终止“占用 8100 但不是 Qwen4/vLLM”的其他进程。
+## 安装
 
-### `qwen4_status`
+这个目录本身是一个独立 git 仓库。在 DSH 中通过 `plugin_manager` 安装：
 
-| 参数 | 必填 | 说明 |
-|---|---|---|
-| `tail_lines` | 否 | 附带最近日志行数，0–40，默认 8 |
+```text
+plugin_manager action=install_bundle target=/home/hong/Documents/deepseek-harness/default-workspace/plugin-src/qwen4-service
+```
 
-## 示例
+安装/更新后：
 
-用户说：
-
-- “把 Qwen4 加载到 GPU1 上，单卡” → agent 调
-  `qwen4_load {"mode":"single","gpu":1}`
-- “换双卡 TP 跑” → 先 `qwen4_unload {}`，再 `qwen4_load {"mode":"dual"}`
-- “现在模型加载好了吗” → `qwen4_status {}`
-
-## 行为与安全
-
-- **模式**：
-  - `single`：设置 `QWEN_TP=1`、`QWEN_GPU=<gpu>`，只占用指定 GPU；
-  - `dual`：设置 `QWEN_TP=2`、`QWEN_GPU=0,1`，使用配置中的 `dualGpus`（默认 `[0,1]`）。
-- **启动前检查**：端口是否有其他进程、目标 GPU 是否存在、目标 GPU 空闲显存是否足够
-  （要求 `gpuMemory * total + gpuHeadroomMiB`）、启动脚本是否可读。
-- **状态记录**：状态写在 `stateFile`（默认 `/home/hong/.dsh/qwen4-service/state.json`，0600），
-  记录 PID、模式、GPU、端口、日志路径；服务由外部命令启动时也能通过端口和 `/proc` 推断当前模式。
-- **停止**：优先按监听 8100 的 PID / 状态文件 PID 找到进程；确认命令行含 `vllm serve` 或
-  `serve_qwen4.sh` 后才操作；`detached` 启动的进程会连同进程组一起停止。
-- **日志**：每次加载写入 `/data/qwen4/qwen4-plugin-<mode>[-gpuN]-<时间>.log`；`qwen4_status`
-  返回路径和尾部。启动失败/超时时也会返回日志尾部。
-- **精度**：插件不修改权重、量化、KV cache 或 vLLM 源码；沿用本机现有 Qwen4 栈。
+1. 若页面没有出现胶囊，**刷新页面**（客户端插件需要重新加载）；
+2. 如果 Host 路由返回 404（面板显示离线），重启 `dsh-web`：
+   `systemctl --user restart dsh-web`，然后重新打开页面。
+3. 服务默认在 `127.0.0.1:8100`；不依赖 `qwen4-local` 模型配置，但 DSH 里使用 Qwen4 的模型项仍指向该端口。
 
 ## 配置
 
-`cordis.patch.yml` 的 Host 行配置（同时会复制给工具行）：
+`cordis.patch.yml` 的配置：
 
 | 字段 | 默认 | 说明 |
 |---|---|---|
 | `serveScript` | `/data/qwen4/serve_qwen4.sh` | 启动脚本 |
-| `serveShell` | `/bin/bash` | 用来执行脚本的 shell |
+| `serveShell` | `/bin/bash` | 执行脚本的 shell |
 | `modelDir` | `/data/models/Qwen4-35B-A3B-Uncensored-FP8/fp8` | 模型目录 |
 | `modelName` | `Qwen4-35B-A3B-FP8` | `--served-model-name` |
 | `port` | `8100` | 服务端口（127.0.0.1） |
@@ -81,46 +95,19 @@
 | `seqs` | `4` | `--max-num-seqs` |
 | `batchTokens` | `4096` | `--max-num-batched-tokens` |
 | `moeBackend` | `auto` | `QWEN_MOE_BACKEND` |
-| `pleGpu` | `false` | `QWEN_PLE_GPU=1` 把 PLE 表放 GPU（当前实测无收益，默认关） |
+| `pleGpu` | `false` | PLE 表放 GPU（当前实测无收益，默认关） |
 | `ssdOffload` | `false` | `QWEN_SSD_OFFLOAD=1` |
 | `dualGpus` | `[0, 1]` | 双卡模式用的两张卡 |
 | `logDir` | `/data/qwen4` | 日志目录 |
 | `stateFile` | `/home/hong/.dsh/qwen4-service/state.json` | 状态文件 |
-| `waitSeconds` | `480` | 默认加载等待秒数 |
-| `unloadWaitSeconds` | `60` | 默认卸载等待秒数 |
-| `tailLines` | `8` | 默认日志尾行数 |
-| `gpuHeadroomMiB` | `2048` | 启动前要求额外空闲显存 |
-| `ensurePreset` | `true` | Host 行自动把工具行加进标准 agent preset |
-| `toolOnly` | `false` | 由自动生成的 preset 工具行设为 `true` |
-
-`dualGpus` 当前固定为 `[0,1]`；单卡用 `gpu` 参数选择 0/1。
-
-## 安装
-
-插件目录本身是一个独立 git 仓库：
-
-```bash
-cd /home/hong/Documents/deepseek-harness/default-workspace/plugin-src/qwen4-service
-npm test
-```
-
-在 DSH 中通过 `plugin_manager` 安装这个目录：
-
-```text
-plugin_manager action=install_bundle target=/home/hong/Documents/deepseek-harness/default-workspace/plugin-src/qwen4-service
-```
-
-安装后 Host 行会自动把 `tool-qwen4-service` 行写入 `preset-standard`（幂等），并把当前已存在的
-顶层 agent 重新组合。**如果安装发生在某个回合进行中，当前回合的模型工具表可能已经生成；新工具会在
-下一回合或新会话出现。** 如果没出现，检查 `~/.dsh/profiles/web/cordis.patch.yml` 中是否已有
-`tool-qwen4-service` 行（在 `preset-standard` 下），必要时重启 `dsh-web`。
-
-卸载 bundle 时，`plugin_manager` 只移除 bundle 行；`tool-qwen4-service` 行可能仍留在 profile
-patch 里。若不再使用，请从 `preset-standard` 的 `plugins` 列表中删除该行。
+| `waitSeconds` | `480` | CLI 默认加载等待；UI 走后台轮询 |
+| `unloadWaitSeconds` | `60` | 卸载等待上限 |
+| `tailLines` | `8` | Host 返回的日志尾行数（UI 取最近 4 行） |
+| `gpuHeadroomMiB` | `2048` | 启动前额外要求的空闲显存 |
 
 ## 手工 CLI
 
-`tools/qwen4ctl.mjs` 复用同一套核心逻辑，方便不开 DSH 时测试/操作（使用插件默认配置，不读 profile 覆盖项）：
+`tools/qwen4ctl.mjs` 复用同一套核心逻辑，使用插件默认配置（不解析 profile 的覆盖项）：
 
 ```bash
 cd /home/hong/Documents/deepseek-harness/default-workspace/plugin-src/qwen4-service
@@ -132,10 +119,18 @@ node tools/qwen4ctl.mjs load --mode dual
 node tools/qwen4ctl.mjs status --json
 ```
 
+## 测试
+
+```bash
+npm test
+```
+
+覆盖：配置边界、加载/卸载参数、单卡/双卡环境变量映射、启动进度解析、Host 路由注册与坏请求拒绝。
+
 ## 已知限制
 
-- 加载是同步等待：默认最多 480 秒；超时后进程仍在后台运行，返回 `starting`，用 `qwen4_status` 跟进。
-- 单卡高上下文（1M）下 `dual` 的两个 GPU 都用上；单卡是否足够取决于 `gpuMemory` 与 KV 需求。
-- 只支持 Linux（依赖 `/proc`、`nvidia-smi`、`ss`/`lsof` 和 systemd 机器上的本机脚本）。
-- 当前没有 UI 按钮/面板，只有 agent 工具；如果以后加 UI，可直接复用 `lib/qwen4.js`。
-- 不负责改 profile 的 `qwen4-local` provider 模型配置；它只控制 8100 服务本身。
+- 进度是日志里程碑估算；不同 vLLM 版本日志措辞变化时可能停在某个阶段，但 `/health` 成功仍会到 100%。
+- 卸载会中断生成；面板中没有“等待请求结束”模式。
+- 只支持 Linux（依赖 `/proc`、`nvidia-smi`、`ss`/`lsof` 和本机脚本）。
+- 没有 agent 工具；如果以后需要，可复用 `lib/qwen4.js` 在 `index.js` 里注册。
+- 不负责改 profile 的 `qwen4-local` provider 模型配置，只控制 8100 服务本身。
