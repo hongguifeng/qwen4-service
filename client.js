@@ -31,9 +31,6 @@ window.__ModuleLoader__.load({
     const UNLOAD_TIMEOUT_MS = 120_000;
     /** Opened panel width, capped to the viewport at render time. */
     const PANEL_WIDTH = 344;
-    /** Log lines shown while not running. */
-    const LOG_TAIL_LINES = 4;
-
     const en = {
       'pill.label': 'Model',
       'pill.aria': 'Qwen4 model service',
@@ -306,10 +303,6 @@ window.__ModuleLoader__.load({
       return MODES.find((entry) => entry.id === id) ?? MODES[2];
     }
 
-    function modeGpus(entry) {
-      return entry.mode === 'dual' ? [0, 1] : [entry.gpu ?? 0];
-    }
-
     function formatErrorDetail(error) {
       if (error instanceof Error && error.message !== '') return error.message;
       return String(error);
@@ -348,12 +341,6 @@ window.__ModuleLoader__.load({
       const minutes = Math.floor(total / 60);
       const rest = total % 60;
       return `${minutes}m ${String(rest).padStart(2, '0')}s`;
-    }
-
-    /** MiB -> `76.3/80G`. */
-    function memoryText(used, total) {
-      if (!Number.isFinite(used) || !Number.isFinite(total) || total <= 0) return '—';
-      return `${(used / 1024).toFixed(1)}/${Math.round(total / 1024)}G`;
     }
 
     /** Integer with thousands separators, for KV token counts. */
@@ -486,7 +473,6 @@ window.__ModuleLoader__.load({
       const serviceStatus = service?.status ?? null;
       const active = serviceStatus === 'running' || serviceStatus === 'starting' || serviceStatus === 'unhealthy';
       const selectedOption = modeById(selection);
-      const selectedGpus = modeGpus(selectedOption);
       const configuredVariants = Array.isArray(configured?.variants)
         ? configured.variants.filter((entry) => entry !== null && typeof entry === 'object' && typeof entry.id === 'string')
         : [];
@@ -733,9 +719,6 @@ window.__ModuleLoader__.load({
       const modelName = active
         ? (service?.model ?? displayVariant.modelName ?? configured?.model ?? '—')
         : (displayVariant.modelName ?? configured?.model ?? '—');
-      const modelPath = active
-        ? (service?.modelPath ?? displayVariant.modelDir ?? configured?.modelPath ?? '—')
-        : (displayVariant.modelDir ?? configured?.modelPath ?? '—');
       const contextValue = active
         ? (service?.context ?? configured?.context ?? null)
         : (configured?.context ?? service?.context ?? null);
@@ -749,18 +732,11 @@ window.__ModuleLoader__.load({
             ? format('mode.singleGPUs', { gpu: service.gpus?.[0] ?? '?' })
             : '—')
         : format(selectedOption.labelKey, { gpu: selectedOption.gpu ?? '' });
-      const infoGpus = active && service?.gpus?.length ? service.gpus : selectedGpus;
-      const memoryRows = (view.data?.gpus ?? []).filter((gpu) => infoGpus.includes(gpu.index));
-      const memoryValue = memoryRows.length > 0
-        ? memoryRows.map((gpu) => `GPU${gpu.index} ${memoryText(gpu.usedMiB, gpu.totalMiB)}`).join(' · ')
-        : '—';
       const serviceValue = service?.port
         ? `127.0.0.1:${service.port}${service.pid ? ` · PID ${service.pid}` : ''}`
         : configured?.port
           ? `127.0.0.1:${configured.port}${active ? '' : ` · ${translate('status.stopped')}`}`
           : '—';
-      const logPath = service?.logPath ?? null;
-
       const kvCache = service?.kvCache ?? null;
       const showKv = serviceStatus === 'running' && kvCache !== null
         && (kvCache.totalTokens != null || kvCache.usagePercent != null || kvCache.totalGiB != null);
@@ -785,9 +761,6 @@ window.__ModuleLoader__.load({
       const kvUsedTitle = showKv && kvCache.usedGiB != null ? `${kvCache.usedGiB.toFixed(2)} GiB` : '';
 
       const showModelInfo = view.phase === 'ready';
-      const logTail = Array.isArray(view.data?.logTail) ? view.data.logTail.slice(-LOG_TAIL_LINES) : [];
-      const showLog = logTail.length > 0 && serviceStatus !== 'running' && view.phase === 'ready';
-
       const pillLabel = translate('pill.label');
       const pillDot = view.phase === 'loading'
         ? 'is-warn is-pulse'
@@ -916,18 +889,7 @@ window.__ModuleLoader__.load({
                 typeof mtpValue === 'number'
                   ? (mtpValue > 0 ? format('mtp.label', { n: mtpValue }) : translate('mtp.off'))
                   : '—')),
-            h('div', { className: 'q4-row', key: 'memory' },
-              h('span', { className: 'q4-row-label' }, translate('label.memory')),
-              h('span', { className: 'q4-row-value' }, memoryValue)),
-            h('div', { className: 'q4-row is-stack', key: 'path' },
-              h('span', { className: 'q4-row-label' }, translate('label.path')),
-              h('span', { className: 'q4-row-value is-small is-mono', title: modelPath }, modelPath)),
           );
-          if (logPath !== null) {
-            rows.push(h('div', { className: 'q4-row is-stack', key: 'log' },
-              h('span', { className: 'q4-row-label' }, translate('label.log')),
-              h('span', { className: 'q4-row-value is-small is-mono', title: logPath }, logPath)));
-          }
         }
 
         const progressBlock = showProgress
@@ -1011,12 +973,6 @@ window.__ModuleLoader__.load({
               role: shownNotice.kind === 'error' ? 'alert' : 'status',
             }, shownNotice.text);
 
-        const logBlock = showLog
-          ? h('div', { className: 'q4-section' },
-              h('span', { className: 'q4-info-title' }, translate('log.tail')),
-              h('pre', { className: 'q4-log' }, logTail.join('\n')))
-          : null;
-
         const hintBlock = hint === ''
           ? null
           : h('p', { className: 'q4-note' }, hint);
@@ -1065,7 +1021,6 @@ window.__ModuleLoader__.load({
         hintBlock,
         noticeBlock,
         actionArea,
-        logBlock,
         footer), document.body);
       }
 
