@@ -226,6 +226,8 @@ test('client module registers its locale and composer-dock slot', async () => {
   assert.equal(locales[0].namespace, 'qwen4Service');
   assert.ok(locales[0].dictionaries.en['pill.aria']);
   assert.ok(locales[0].dictionaries.zh['panel.title']);
+  assert.equal(locales[0].dictionaries.zh['pill.label'], '模型');
+  assert.equal(locales[0].dictionaries.en['pill.label'], 'Model');
   assert.ok(slots.some((entry) => entry.injected === 'conversation.composer.dock'));
   assert.ok(slots.some((entry) => entry.registered?.name === 'conversation.composer.dock'
     && entry.registered?.id === 'qwen4-service' && entry.registered?.locale === 'qwen4Service'));

@@ -1,6 +1,6 @@
 {
   "meta": {
     "title": "Qwen4 service",
-    "description": "Shows a Qwen4 model-service pill in the composer dock and opens a panel with the loaded model's name, context size, mode/GPU, MTP, VRAM, startup progress, and load/unload controls. Supports single-GPU mode (GPU 0 or 1) and dual-GPU TP=2 across GPUs 0 and 1. Loading takes about 5-6 minutes and continues in the background if the panel is closed; unloading interrupts active generation."
+    "description": "Shows a compact "Model" pill with a status dot in the composer dock; opening it reveals the loaded model's name, context size, mode/GPU, MTP, VRAM, startup progress, and load/unload controls. Supports single-GPU mode (GPU 0 or 1) and dual-GPU TP=2 across GPUs 0 and 1. Loading takes about 5-6 minutes and continues in the background if the panel is closed; unloading interrupts active generation."
   }
 }

@@ -35,15 +35,7 @@ window.__ModuleLoader__.load({
     const LOG_TAIL_LINES = 4;
 
     const en = {
-      'pill.loading': 'Qwen4 …',
-      'pill.stopped': 'Qwen4 stopped',
-      'pill.starting': 'Qwen4 loading',
-      'pill.unhealthy': 'Qwen4 unhealthy',
-      'pill.failed': 'Qwen4 failed',
-      'pill.portInUse': 'Qwen4 port busy',
-      'pill.offline': 'Qwen4 offline',
-      'pill.dual': 'Qwen4 dual',
-      'pill.single': 'Qwen4 GPU {gpu}',
+      'pill.label': 'Model',
       'pill.aria': 'Qwen4 model service',
       'panel.title': 'Qwen4 model service',
       'status.loading': 'Reading…',
@@ -124,15 +116,7 @@ window.__ModuleLoader__.load({
     };
 
     const zh = {
-      'pill.loading': 'Qwen4 …',
-      'pill.stopped': 'Qwen4 未加载',
-      'pill.starting': 'Qwen4 加载中',
-      'pill.unhealthy': 'Qwen4 异常',
-      'pill.failed': 'Qwen4 启动失败',
-      'pill.portInUse': 'Qwen4 端口占用',
-      'pill.offline': 'Qwen4 离线',
-      'pill.dual': 'Qwen4 双卡',
-      'pill.single': 'Qwen4 单卡 {gpu}',
+      'pill.label': '模型',
       'pill.aria': 'Qwen4 模型服务',
       'panel.title': 'Qwen4 模型服务',
       'status.loading': '读取中…',
@@ -226,7 +210,9 @@ window.__ModuleLoader__.load({
 .q4-dot.is-ok{background:var(--dsw-alias-brand-primary)}
 .q4-dot.is-warn{background:var(--dsw-alias-state-warn-primary)}
 .q4-dot.is-danger{background:var(--dsw-alias-state-error-primary)}
-.q4-count{color:var(--dsw-alias-label-tertiary);font-size:11px;margin-left:1px}
+.q4-dot.is-pulse{animation:q4-pulse 1.4s ease-in-out infinite}
+@keyframes q4-pulse{0%,100%{opacity:1}50%{opacity:.35}}
+@media (prefers-reduced-motion:reduce){.q4-dot.is-pulse{animation:none}}
 .q4-panel{position:fixed;z-index:1100;box-sizing:border-box;padding:12px;border-radius:12px;
   background:var(--dsw-specific-menu);backdrop-filter:var(--dsw-menu-backdrop-filter);border:0;
   --dsw-elevation-stroke-color:var(--dsw-alias-border-l1);
@@ -330,7 +316,7 @@ window.__ModuleLoader__.load({
       return `${exact}`;
     }
 
-    /** Short context suffix for the pill. */
+    /** Short context suffix for the tooltip / accessible name. */
     function shortContext(value) {
       if (typeof value !== 'number' || !Number.isFinite(value) || value <= 0) return '';
       if (value >= 1048576) {
@@ -701,34 +687,18 @@ window.__ModuleLoader__.load({
       const logTail = Array.isArray(view.data?.logTail) ? view.data.logTail.slice(-LOG_TAIL_LINES) : [];
       const showLog = logTail.length > 0 && serviceStatus !== 'running' && view.phase === 'ready';
 
-      const pillLabel = view.phase === 'loading'
-        ? translate('pill.loading')
+      const pillLabel = translate('pill.label');
+      const pillDot = view.phase === 'loading'
+        ? 'is-warn is-pulse'
         : offline
-          ? translate('pill.offline')
+          ? 'is-danger'
           : serviceStatus === 'running'
-            ? (service?.mode === 'dual'
-              ? translate('pill.dual')
-              : service?.mode === 'single'
-                ? format('pill.single', { gpu: service.gpus?.[0] ?? '?' })
-                : translate('pill.stopped'))
+            ? 'is-ok'
             : serviceStatus === 'starting'
-              ? `${translate('pill.starting')}${progressPercent > 0 ? ` ${progressPercent}%` : ''}`
-              : serviceStatus === 'unhealthy'
-                ? translate('pill.unhealthy')
-                : serviceStatus === 'failed'
-                  ? translate('pill.failed')
-                  : serviceStatus === 'port_in_use'
-                    ? translate('pill.portInUse')
-                    : translate('pill.stopped');
-      const pillDot = offline
-        ? 'is-danger'
-        : serviceStatus === 'running'
-          ? 'is-ok'
-          : serviceStatus === 'starting'
-            ? 'is-warn'
-            : (serviceStatus === 'stopped' || serviceStatus === null)
-              ? ''
-              : 'is-danger';
+              ? 'is-warn is-pulse'
+              : (serviceStatus === 'stopped' || serviceStatus === null)
+                ? ''
+                : 'is-danger';
       const contextShort = serviceStatus === 'running' && contextValue
         ? shortContext(contextValue)
         : '';
@@ -963,14 +933,13 @@ window.__ModuleLoader__.load({
             type: 'button',
             className: 'q4-pill',
             title: pillTitle,
-            'aria-label': `${translate('pill.aria')}: ${pillLabel}${contextShort === '' ? '' : `, ${translate('label.context')} ${contextShort}`}`,
+            'aria-label': `${translate('pill.aria')}: ${badgeLabel}${service?.mode ? `, ${infoMode}` : ''}${contextShort === '' ? '' : `, ${translate('label.context')} ${contextShort}`}`,
             'aria-expanded': open,
             'aria-haspopup': 'dialog',
             onClick: () => { if (open) closePanel(false); else setOpen(true); },
           },
           h('span', { className: `q4-dot ${pillDot}` }),
-          h('span', null, pillLabel),
-          contextShort === '' ? null : h('span', { className: 'q4-count' }, `· ${contextShort}`)),
+          h('span', null, pillLabel)),
           overlay));
     }
 
