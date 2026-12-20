@@ -85,16 +85,21 @@ KV 缓存总量与已用量、模式/GPU、MTP、PID，并提供**加载 / 卸�
 
 ## 局域网访问
 
-当前 profile 的 `bindHost` 是 `0.0.0.0`，并且 UFW 只对 `192.168.8.0/24` 放行 8100/tcp：
+当前 profile 的 `bindHost` 是 `0.0.0.0`：
 
 ```text
-http://192.168.8.46:8100/v1      # OpenAI 兼容 API（无认证，限本网段）
+http://192.168.8.46:8100/v1      # OpenAI 兼容 API（无认证）
 http://192.168.8.46:8100/health  # 健康检查
 ```
 
-- vLLM 本身**没有认证**，所以 UFW 只允许本网段，不要直接对公网/访客网络开放；需要更强隔离时用
-  SSH 隧道或前置带认证的反代。
-- `serve_qwen4.sh` 现在读取 `QWEN_HOST`（默认仍是 `127.0.0.1`）；插件把 `bindHost` 传给它。
+- 已添加 UFW 规则 `allow from 192.168.8.0/24 to any port 8100 proto tcp`，但**本机 UFW 当前
+  未启用**（`/etc/ufw/ufw.conf` 的 `ENABLED=no`，`ufw status` 为 `inactive`），所以这条规则
+  还没生效：实际上**整个局域网都能访问 8100**。为不中断 SSH / DSH Mobile，没有擅自启用 UFW。
+  要按网段限制：先确认 SSH 规则（如 `sudo ufw allow 22/tcp`）再 `sudo ufw enable`；或改用
+  SSH 隧道/带认证反代。
+- vLLM 本身**没有认证**，不要直接对公网/访客网络开放。
+- `serve_qwen4.sh` 现在读取 `QWEN_HOST`（默认仍是 `127.0.0.1`；改动前备份在
+  `/data/qwen4/serve_qwen4.sh.bak-20261221-bindhost`）；插件把 `bindHost` 传给它。
 - 改回仅本机：`bindHost: 127.0.0.1`，删除规则
   `sudo ufw delete allow from 192.168.8.0/24 to any port 8100 proto tcp`，再卸载/重载一次。
 - 远端网络/IP 变化后，以 `ip -4 addr` 和 `ufw status` 为准。
@@ -193,6 +198,6 @@ vLLM KV 指标/日志解析、Host 路由注册与坏请求拒绝、失败状态
 - 单卡选项仍固定 GPU0/GPU1（本机只有两张卡）；KV 总量/已用依赖 `/metrics`，旧版 vLLM
   没有该接口时回退到上下文显示；KV 总显存依赖启动日志里的每卡 KV 显存行，缺失时只显示 token 总量。
 - 面板不显示 GPU 显存、模型路径、日志路径/最近日志；这些仍在状态接口/CLI 和磁盘日志里。
-- 局域网直接访问时 vLLM 无认证；当前只靠 UFW 限制到 `192.168.8.0/24`，不要暴露到公网。
+- 局域网直接访问时 vLLM 无认证；UFW 当前未启用，实际整个局域网可访问；启用 UFW 前先放行 SSH 等必要规则，不要暴露到公网。
 - 没有 agent 工具；如果以后需要，可复用 `lib/qwen4.js` 在 `index.js` 里注册。
 - 不负责改 profile 的 `qwen4-local` provider 模型配置，只控制 8100 服务本身。
