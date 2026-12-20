@@ -7,16 +7,20 @@
         # vLLM launcher used on this machine.
         serveScript: /data/qwen4/serve_qwen4.sh
         serveShell: /bin/bash
-        defaultVariant: uncensored
+        # Default to the official Qwen4 checkpoint; Uncensored is still selectable.
+        defaultVariant: original
         modelVariants:
-          - id: uncensored
-            label: Uncensored 1.8
-            modelDir: /data/models/Qwen4-35B-A3B-Uncensored-FP8/fp8
-            modelName: Qwen4-35B-A3B-FP8
           - id: original
             label: 原版
             modelDir: /data/models/Qwen4-35B-A3B-FP8
             modelName: Qwen4-35B-A3B-FP8
+          - id: uncensored
+            label: Uncensored 1.8
+            modelDir: /data/models/Qwen4-35B-A3B-Uncensored-FP8/fp8
+            modelName: Qwen4-35B-A3B-FP8
+        # LAN access: 0.0.0.0 + UFW allow from 192.168.8.0/24 to 8100/tcp.
+        # Set back to 127.0.0.1 for local-only.
+        bindHost: 0.0.0.0
         port: 8100
         context: 1048576
         mtp: 3

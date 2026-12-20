@@ -4,8 +4,8 @@
  *
  *   node tools/qwen4ctl.mjs status [--tail-lines 8] [--json]
  *   node tools/qwen4ctl.mjs unload [--wait-seconds 60] [--json]
- *   node tools/qwen4ctl.mjs load --mode single --gpu 1 [--model uncensored|original] [--wait-seconds 480] [--json]
- *   node tools/qwen4ctl.mjs load --mode dual [--model uncensored|original] [--wait-seconds 480] [--json]
+ *   node tools/qwen4ctl.mjs load --mode single --gpu 1 [--model original|uncensored] [--bind-host 127.0.0.1|0.0.0.0] [--wait-seconds 480] [--json]
+ *   node tools/qwen4ctl.mjs load --mode dual [--model original|uncensored] [--bind-host ...] [--wait-seconds 480] [--json]
  *
  * Uses the plugin defaults (cordis.patch.yml is not parsed). The DSH tools use
  * the profile row config, so edit that file for persistent overrides.
@@ -16,14 +16,15 @@ import { loadQwen4, resolveConfig, statusQwen4, unloadQwen4 } from '../lib/qwen4
 
 const USAGE = `Usage:
   qwen4ctl status [--tail-lines N] [--json]
-  qwen4ctl load --mode single --gpu 0|1 [--model ID] [--wait-seconds N] [--json]
-  qwen4ctl load --mode dual [--model ID] [--wait-seconds N] [--json]
+  qwen4ctl load --mode single --gpu 0|1 [--model ID] [--bind-host HOST] [--wait-seconds N] [--json]
+  qwen4ctl load --mode dual [--model ID] [--bind-host HOST] [--wait-seconds N] [--json]
   qwen4ctl unload [--wait-seconds N] [--json]
 
 Options:
   --mode single|dual     required for load
   --gpu INDEX            single mode only (default 0)
-  --model ID             model variant (uncensored|original; default uncensored)
+  --model ID             model variant (original|uncensored; default original)
+  --bind-host HOST       listen address (default 127.0.0.1; 0.0.0.0 for LAN)
   --wait-seconds N       load default 480, unload default 60; 0 = do not wait
   --tail-lines N         status log tail (default 8); 0 = omit
   --json                 print the raw result JSON
@@ -54,6 +55,9 @@ function parseArgv(argv) {
       options.gpu = gpu;
     } else if (arg === '--model') {
       options.model = takeValue(arg, index);
+      index += 1;
+    } else if (arg === '--bind-host') {
+      options.bindHost = takeValue(arg, index);
       index += 1;
     } else if (arg === '--wait-seconds') {
       const raw = takeValue(arg, index);
@@ -106,6 +110,7 @@ async function main() {
   }
   const command = options.positional[0];
   const config = resolveConfig({});
+  if (options.bindHost !== undefined) config.bindHost = options.bindHost;
   const logger = {
     info: (...args) => process.stderr.write(`[qwen4ctl] ${args.join(' ')}\n`),
     warn: (...args) => process.stderr.write(`[qwen4ctl] ${args.join(' ')}\n`),

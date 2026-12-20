@@ -414,7 +414,7 @@ window.__ModuleLoader__.load({
       const [open, setOpen] = React.useState(false);
       const [position, setPosition] = React.useState(undefined);
       const [selection, setSelection] = React.useState('dual');
-      const [modelSelection, setModelSelection] = React.useState('uncensored');
+      const [modelSelection, setModelSelection] = React.useState('original');
       const [busy, setBusy] = React.useState(null);
       const [notice, setNotice] = React.useState(null);
       const [confirming, setConfirming] = React.useState(null);
@@ -484,7 +484,7 @@ window.__ModuleLoader__.load({
       const selectedVariant = configuredVariants.find((entry) => entry.id === modelSelection)
         ?? configuredVariants.find((entry) => entry.id === defaultVariantId)
         ?? configuredVariants[0]
-        ?? { id: 'uncensored', label: 'Uncensored 1.8', modelDir: '', modelName: configured?.model ?? '—' };
+        ?? { id: 'original', label: '原版', modelDir: '', modelName: configured?.model ?? '—' };
       const activeVariant = service?.variant
         ? (configuredVariants.find((entry) => entry.id === service.variant)
           ?? { id: service.variant, label: service.variantLabel ?? service.variant,

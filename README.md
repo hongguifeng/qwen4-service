@@ -41,7 +41,7 @@ KV 缓存总量与已用量、模式/GPU、MTP、PID，并提供**加载 / 卸�
     捕获 CUDA Graph → 预热 Qwen4 内核 → 启动 HTTP 服务 → 就绪；
   - 进度条下方有已用时间和“首次加载约需 5–6 分钟”的提示。
   - 进度是**按 vLLM 日志里程碑估算**的，不是精确 ETA；`/health` 返回 200 后固定为 100%。
-- **模型版本**：两个按钮——`原版`（`/data/models/Qwen4-35B-A3B-FP8`）和
+- **模型版本**：两个按钮——`原版`（`/data/models/Qwen4-35B-A3B-FP8`，默认）和
   `Uncensored 1.8`（`/data/models/Qwen4-35B-A3B-Uncensored-FP8/fp8`）。
   - 未加载时可切换；运行中/加载中时锁定，先卸载再切换。两个版本的 served model name
     都保持 `Qwen4-35B-A3B-FP8`，DSH 里现有 `qwen4-local` provider 不用改。
@@ -83,6 +83,22 @@ KV 缓存总量与已用量、模式/GPU、MTP、PID，并提供**加载 / 卸�
 - 状态文件：`/home/hong/.dsh/qwen4-service/state.json`（0600）；日志：
   `/data/qwen4/qwen4-plugin-<mode>[-gpuN]-<时间>.log`。
 
+## 局域网访问
+
+当前 profile 的 `bindHost` 是 `0.0.0.0`，并且 UFW 只对 `192.168.8.0/24` 放行 8100/tcp：
+
+```text
+http://192.168.8.46:8100/v1      # OpenAI 兼容 API（无认证，限本网段）
+http://192.168.8.46:8100/health  # 健康检查
+```
+
+- vLLM 本身**没有认证**，所以 UFW 只允许本网段，不要直接对公网/访客网络开放；需要更强隔离时用
+  SSH 隧道或前置带认证的反代。
+- `serve_qwen4.sh` 现在读取 `QWEN_HOST`（默认仍是 `127.0.0.1`）；插件把 `bindHost` 传给它。
+- 改回仅本机：`bindHost: 127.0.0.1`，删除规则
+  `sudo ufw delete allow from 192.168.8.0/24 to any port 8100 proto tcp`，再卸载/重载一次。
+- 远端网络/IP 变化后，以 `ip -4 addr` 和 `ufw status` 为准。
+
 ## 安装
 
 这个目录本身是一个独立 git 仓库，远端为
@@ -108,8 +124,9 @@ plugin_manager action=install_bundle target=/home/hong/Documents/deepseek-harnes
 |---|---|---|
 | `serveScript` | `/data/qwen4/serve_qwen4.sh` | 启动脚本 |
 | `serveShell` | `/bin/bash` | 执行脚本的 shell |
-| `modelVariants` | 两个版本 | 可加载的模型列表：`id`、`label`、`modelDir`、`modelName`；默认含 `uncensored` 和 `original` |
-| `defaultVariant` | `uncensored` | 默认选中的模型版本 |
+| `modelVariants` | 两个版本 | 可加载的模型列表：`id`、`label`、`modelDir`、`modelName`；默认含 `original` 和 `uncensored` |
+| `defaultVariant` | `original` | 默认选中的模型版本（当前 profile 也是 `original`） |
+| `bindHost` | `127.0.0.1` | vLLM 监听地址；当前 profile 用 `0.0.0.0` 供局域网访问 |
 | `port` | `8100` | 服务端口（127.0.0.1） |
 | `context` | `1048576` | `--max-model-len` |
 | `mtp` | `3` | MTP 投机 token 数；0 关闭 |
@@ -132,15 +149,16 @@ plugin_manager action=install_bundle target=/home/hong/Documents/deepseek-harnes
 的单一版本。完整多版本配置见 `cordis.patch.yml`：
 
 ```yaml
-defaultVariant: uncensored
+defaultVariant: original
+bindHost: 0.0.0.0   # 仅本机用 127.0.0.1
 modelVariants:
-  - id: uncensored
-    label: Uncensored 1.8
-    modelDir: /data/models/Qwen4-35B-A3B-Uncensored-FP8/fp8
-    modelName: Qwen4-35B-A3B-FP8
   - id: original
     label: 原版
     modelDir: /data/models/Qwen4-35B-A3B-FP8
+    modelName: Qwen4-35B-A3B-FP8
+  - id: uncensored
+    label: Uncensored 1.8
+    modelDir: /data/models/Qwen4-35B-A3B-Uncensored-FP8/fp8
     modelName: Qwen4-35B-A3B-FP8
 ```
 
@@ -154,7 +172,7 @@ cd /home/hong/Documents/deepseek-harness/default-workspace/plugin-src/qwen4-serv
 node tools/qwen4ctl.mjs status
 node tools/qwen4ctl.mjs unload
 node tools/qwen4ctl.mjs load --mode single --gpu 1 --model uncensored
-node tools/qwen4ctl.mjs load --mode dual --model original
+node tools/qwen4ctl.mjs load --mode dual --model original --bind-host 0.0.0.0
 node tools/qwen4ctl.mjs status --json
 ```
 
@@ -175,5 +193,6 @@ vLLM KV 指标/日志解析、Host 路由注册与坏请求拒绝、失败状态
 - 单卡选项仍固定 GPU0/GPU1（本机只有两张卡）；KV 总量/已用依赖 `/metrics`，旧版 vLLM
   没有该接口时回退到上下文显示；KV 总显存依赖启动日志里的每卡 KV 显存行，缺失时只显示 token 总量。
 - 面板不显示 GPU 显存、模型路径、日志路径/最近日志；这些仍在状态接口/CLI 和磁盘日志里。
+- 局域网直接访问时 vLLM 无认证；当前只靠 UFW 限制到 `192.168.8.0/24`，不要暴露到公网。
 - 没有 agent 工具；如果以后需要，可复用 `lib/qwen4.js` 在 `index.js` 里注册。
 - 不负责改 profile 的 `qwen4-local` provider 模型配置，只控制 8100 服务本身。

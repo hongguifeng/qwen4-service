@@ -24,10 +24,11 @@ test('resolveConfig fills defaults and clamps bad values', () => {
   assert.equal(config.gpuMemory, 0.9);
   assert.deepEqual(config.dualGpus, [0, 1]);
   assert.match(config.stateFile, /qwen4-service[\\/]state\.json$/);
-  assert.equal(config.defaultVariant, 'uncensored');
-  assert.deepEqual(config.modelVariants.map((variant) => variant.id), ['uncensored', 'original']);
+  assert.equal(config.defaultVariant, 'original');
+  assert.deepEqual(config.modelVariants.map((variant) => variant.id), ['original', 'uncensored']);
   assert.equal(config.modelDir, config.modelVariants[0].modelDir);
-  assert.match(config.modelDir, /Uncensored-FP8/);
+  assert.equal(config.modelDir, '/data/models/Qwen4-35B-A3B-FP8');
+  assert.equal(config.bindHost, '127.0.0.1');
 });
 
 test('resolveConfig accepts row overrides', () => {
@@ -40,6 +41,7 @@ test('resolveConfig accepts row overrides', () => {
     dualGpus: [1, 0],
     stateFile: '/tmp/qwen4-state.json',
     logDir: '/tmp/qwen4-logs',
+    bindHost: '0.0.0.0',
   });
   assert.equal(config.port, 8110);
   assert.equal(config.waitSeconds, 30);
@@ -48,6 +50,7 @@ test('resolveConfig accepts row overrides', () => {
   assert.equal(config.pleGpu, true);
   assert.deepEqual(config.dualGpus, [1, 0]);
   assert.equal(config.stateFile, '/tmp/qwen4-state.json');
+  assert.equal(config.bindHost, '0.0.0.0');
 });
 
 test('resolveConfig honours modelVariants and defaultVariant', () => {
@@ -68,11 +71,11 @@ test('resolveConfig honours modelVariants and defaultVariant', () => {
 test('parseLoadArgs supports single GPU selection and dual TP', () => {
   const config = resolveConfig({});
   const single = parseLoadArgs({ mode: 'single', gpu: 1 }, config);
-  assert.deepEqual(single.value, { mode: 'single', gpu: 1, model: 'uncensored', waitSeconds: 480 });
+  assert.deepEqual(single.value, { mode: 'single', gpu: 1, model: 'original', waitSeconds: 480 });
   const dual = parseLoadArgs({ mode: 'dual' }, config);
-  assert.deepEqual(dual.value, { mode: 'dual', gpu: null, model: 'uncensored', waitSeconds: 480 });
-  const original = parseLoadArgs({ mode: 'dual', model: 'original' }, config);
-  assert.equal(original.value.model, 'original');
+  assert.deepEqual(dual.value, { mode: 'dual', gpu: null, model: 'original', waitSeconds: 480 });
+  const uncensored = parseLoadArgs({ mode: 'dual', model: 'uncensored' }, config);
+  assert.equal(uncensored.value.model, 'uncensored');
   const noWait = parseLoadArgs({ mode: 'single', wait: false }, config);
   assert.equal(noWait.value.waitSeconds, 0);
   const customWait = parseLoadArgs({ mode: 'dual', wait_seconds: 12 }, config);
@@ -117,6 +120,7 @@ test('buildServiceEnv maps mode to GPU/TP variables', () => {
   });
   const single = buildServiceEnv(config, { mode: 'single', gpu: 1, gpus: [1], tp: 1 });
   assert.equal(single.QWEN_GPU, '1');
+  assert.equal(single.QWEN_HOST, '127.0.0.1');
   assert.equal(single.QWEN_TP, '1');
   assert.equal(single.QWEN_PP, '1');
   assert.equal(single.QWEN_MTP, '4');
