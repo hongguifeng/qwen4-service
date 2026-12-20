@@ -85,7 +85,9 @@ KV 缓存总量与已用量、模式/GPU、MTP、PID，并提供**加载 / 卸�
 
 ## 安装
 
-这个目录本身是一个独立 git 仓库。在 DSH 中通过 `plugin_manager` 安装：
+这个目录本身是一个独立 git 仓库，远端为
+[`hongguifeng/qwen4-service`](https://github.com/hongguifeng/qwen4-service)（`main`）。
+在 DSH 中通过 `plugin_manager` 安装：
 
 ```text
 plugin_manager action=install_bundle target=/home/hong/Documents/deepseek-harness/default-workspace/plugin-src/qwen4-service
