@@ -2,8 +2,9 @@
 
 在 Harness Web UI 输入框下方的 **composer dock** 增加一个 Qwen4 状态小胶囊（和 GPU 温度胶囊相邻）。
 胶囊只显示一个状态点 + `模型`（英文 locale 为 `Model`），加载状态只通过点的颜色/闪动表示；
-点开后是模型服务面板：显示当前已加载模型的名称、上下文大小、模式/GPU、MTP、PID、显存、日志，
-并提供**加载 / 卸载**、单卡（GPU 0 或 1）或双卡 TP=2 的选择，以及加载过程进度。
+点开后是模型服务面板：显示当前已加载模型的名称、版本（原版 / Uncensored 1.8）、
+KV 缓存总量与已用量、模式/GPU、MTP、PID、显存、日志，并提供**加载 / 卸载**、
+单卡（GPU 0 或 1）或双卡 TP=2、原版/Uncensored 模型版本的选择，以及加载过程进度。
 
 这是给**人手动操作**的 UI 插件，不向 agent 注册工具；模型加载/卸载由页面按钮触发。
 `tools/qwen4ctl.mjs` 只是同底层逻辑的命令行入口，方便调试。
@@ -26,13 +27,24 @@
 
 ### 面板
 
-- **模型信息**：已加载时显示模型名、上下文（如 `1,048,576 (1M)`）、模式（`双卡 TP=2（GPU 0,1）` 或
-  `单卡 GPU 1`）、服务地址/PID、MTP、目标 GPU 显存、模型路径、日志路径。
+- **模型信息**：已加载时显示模型名、版本（原版 / Uncensored 1.8）、
+  **KV 总量**（如 `4,321,181 tokens · 98.48 GiB`，悬停显示 `4.12× 1M` 和每卡 KV 显存）、
+  **KV 已用**（如 `0.0% · 0 tokens · 0.00 GiB`）、模式（`双卡 TP=2（GPU 0,1）` 或 `单卡 GPU 1`）、
+  服务地址/PID、MTP、目标 GPU 显存、模型路径、日志路径。
+  - 加载中/未加载时没有 `/metrics`，此时显示待加载模型的上下文（如 `1,048,576 (1M)`）作为回退；
+    运行后自动换成 KV 总量/已用。
+  - KV 数据来自 vLLM 的 `/metrics`：`vllm:cache_config_info` 提供总 token 容量和 block 几何，
+    `vllm:kv_cache_usage_perc` 提供 0..1 的使用率；总 KV 显存来自启动日志的
+    `Current kv cache memory in use is X GiB`（每卡）× TP 数。
 - **启动进度**：加载中显示真实日志驱动的阶段和百分比：
   - 启动进程 → 初始化推理引擎 → 加载主模型权重（含 `n/33 分片`）→ 加载 MTP 权重 →
     捕获 CUDA Graph → 预热 Qwen4 内核 → 启动 HTTP 服务 → 就绪；
   - 进度条下方有已用时间和“首次加载约需 5–6 分钟”的提示；同时显示最近几行日志。
   - 进度是**按 vLLM 日志里程碑估算**的，不是精确 ETA；`/health` 返回 200 后固定为 100%。
+- **模型版本**：两个按钮——`原版`（`/data/models/Qwen4-35B-A3B-FP8`）和
+  `Uncensored 1.8`（`/data/models/Qwen4-35B-A3B-Uncensored-FP8/fp8`）。
+  - 未加载时可切换；运行中/加载中时锁定，先卸载再切换。两个版本的 served model name
+    都保持 `Qwen4-35B-A3B-FP8`，DSH 里现有 `qwen4-local` provider 不用改。
 - **模式选择**：三个按钮——单卡 GPU0、单卡 GPU1、双卡 TP=2。
   - 未加载时可切换；运行中/加载中时锁定，并提示“先卸载再切换”。
 - **加载 / 卸载**：
@@ -46,21 +58,25 @@
 
 ## 模型与上下文信息
 
-模型信息优先来自当前服务的 `/v1/models`（`id`、`root`、`max_model_len`），并在服务未就绪时从
-启动状态/配置补齐（模型名、上下文、MTP、GPU、端口）。因此：
+模型信息优先来自当前服务的 `/v1/models`（`id`、`root`、`max_model_len`）和 `/metrics`，
+并在服务未就绪时从启动状态/配置补齐（模型名、版本、MTP、GPU、端口）。因此：
 
-- 运行中显示的是实际加载的模型名、上下文和路径；
-- 加载中显示待加载的目标信息 + 进度；
-- 未加载时显示配置的目标模型/上下文（标题为“待加载模型”）。
+- 运行中显示实际加载的模型名、版本、KV 总量/已用和路径；
+- 加载中显示待加载的目标信息 + 进度（此时没有 KV 数据，显示上下文回退）；
+- 未加载时显示所选版本的目标模型/上下文（标题为“待加载模型”）。
+- 版本识别：优先用 `/v1/models` 的 `root` 与配置的 `modelVariants[].modelDir` 匹配，
+  外部启动的服务也能识别；匹配不到时退回状态文件里的 `variant`。
 
 ## 数据与安全
 
 - Host 路由注册在 Connection 的 **`/api` 认证围栏**内，只有已认证的本机页面能调用：
   - `GET /api/qwen4.status`
-  - `POST /api/qwen4.load` `{mode:"single",gpu:0|1}` 或 `{mode:"dual"}`
+  - `POST /api/qwen4.load` `{mode:"single",gpu:0|1,model:"uncensored"|"original"}` 或 `{mode:"dual",model:...}`
+    （`model` 省略时用 `defaultVariant`）
   - `POST /api/qwen4.unload` `{wait_seconds?: N}`
-- 启动前会检查：目标 GPU 是否存在、空闲显存是否足够（`gpuMemory * total + gpuHeadroomMiB`）、
-  端口是否被占用。`load` 接口立即返回，页面轮询状态；`unload` 会等待进程退出。
+- 启动前会检查：模型目录可读、目标 GPU 是否存在、空闲显存是否足够
+  （`gpuMemory * total + gpuHeadroomMiB`）、端口是否被占用。`load` 接口立即返回，
+  页面轮询状态；`unload` 会等待进程退出。
 - 停止时只操作监听 8100 或状态文件记录的 **vLLM/Qwen4** 进程；如果 8100 被其他进程占用，
   会报告 `port_in_use`，不会误杀。
 - 插件不修改权重、量化、KV cache 或 vLLM 源码；沿用本机现有 Qwen4 栈。
@@ -90,8 +106,8 @@ plugin_manager action=install_bundle target=/home/hong/Documents/deepseek-harnes
 |---|---|---|
 | `serveScript` | `/data/qwen4/serve_qwen4.sh` | 启动脚本 |
 | `serveShell` | `/bin/bash` | 执行脚本的 shell |
-| `modelDir` | `/data/models/Qwen4-35B-A3B-Uncensored-FP8/fp8` | 模型目录 |
-| `modelName` | `Qwen4-35B-A3B-FP8` | `--served-model-name` |
+| `modelVariants` | 两个版本 | 可加载的模型列表：`id`、`label`、`modelDir`、`modelName`；默认含 `uncensored` 和 `original` |
+| `defaultVariant` | `uncensored` | 默认选中的模型版本 |
 | `port` | `8100` | 服务端口（127.0.0.1） |
 | `context` | `1048576` | `--max-model-len` |
 | `mtp` | `3` | MTP 投机 token 数；0 关闭 |
@@ -110,6 +126,22 @@ plugin_manager action=install_bundle target=/home/hong/Documents/deepseek-harnes
 | `tailLines` | `8` | Host 返回的日志尾行数（UI 取最近 4 行） |
 | `gpuHeadroomMiB` | `2048` | 启动前额外要求的空闲显存 |
 
+旧配置里的顶层 `modelDir`/`modelName` 仍兼容：没有 `modelVariants` 时会视为一个 id=`default`
+的单一版本。完整多版本配置见 `cordis.patch.yml`：
+
+```yaml
+defaultVariant: uncensored
+modelVariants:
+  - id: uncensored
+    label: Uncensored 1.8
+    modelDir: /data/models/Qwen4-35B-A3B-Uncensored-FP8/fp8
+    modelName: Qwen4-35B-A3B-FP8
+  - id: original
+    label: 原版
+    modelDir: /data/models/Qwen4-35B-A3B-FP8
+    modelName: Qwen4-35B-A3B-FP8
+```
+
 ## 手工 CLI
 
 `tools/qwen4ctl.mjs` 复用同一套核心逻辑，使用插件默认配置（不解析 profile 的覆盖项）：
@@ -119,8 +151,8 @@ cd /home/hong/Documents/deepseek-harness/default-workspace/plugin-src/qwen4-serv
 
 node tools/qwen4ctl.mjs status
 node tools/qwen4ctl.mjs unload
-node tools/qwen4ctl.mjs load --mode single --gpu 1
-node tools/qwen4ctl.mjs load --mode dual
+node tools/qwen4ctl.mjs load --mode single --gpu 1 --model uncensored
+node tools/qwen4ctl.mjs load --mode dual --model original
 node tools/qwen4ctl.mjs status --json
 ```
 
@@ -130,12 +162,15 @@ node tools/qwen4ctl.mjs status --json
 npm test
 ```
 
-覆盖：配置边界、加载/卸载参数、单卡/双卡环境变量映射、启动进度解析、Host 路由注册与坏请求拒绝。
+覆盖：配置边界、模型版本参数、加载/卸载参数、单卡/双卡环境变量映射、启动进度解析、
+vLLM KV 指标/日志解析、Host 路由注册与坏请求拒绝、失败状态、客户端 slot 注册。
 
 ## 已知限制
 
 - 进度是日志里程碑估算；不同 vLLM 版本日志措辞变化时可能停在某个阶段，但 `/health` 成功仍会到 100%。
 - 卸载会中断生成；面板中没有“等待请求结束”模式。
 - 只支持 Linux（依赖 `/proc`、`nvidia-smi`、`ss`/`lsof` 和本机脚本）。
+- 单卡选项仍固定 GPU0/GPU1（本机只有两张卡）；KV 总量/已用依赖 `/metrics`，旧版 vLLM
+  没有该接口时回退到上下文显示；KV 总显存依赖启动日志里的每卡 KV 显存行，缺失时只显示 token 总量。
 - 没有 agent 工具；如果以后需要，可复用 `lib/qwen4.js` 在 `index.js` 里注册。
 - 不负责改 profile 的 `qwen4-local` provider 模型配置，只控制 8100 服务本身。

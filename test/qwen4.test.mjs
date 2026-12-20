@@ -7,6 +7,8 @@ import { test } from 'node:test';
 import {
   buildServiceEnv,
   inspectService,
+  parseKvCacheMetrics,
+  parseKvMemoryFromLog,
   parseLoadArgs,
   parseStartupProgress,
   parseStatusArgs,
@@ -22,6 +24,10 @@ test('resolveConfig fills defaults and clamps bad values', () => {
   assert.equal(config.gpuMemory, 0.9);
   assert.deepEqual(config.dualGpus, [0, 1]);
   assert.match(config.stateFile, /qwen4-service[\\/]state\.json$/);
+  assert.equal(config.defaultVariant, 'uncensored');
+  assert.deepEqual(config.modelVariants.map((variant) => variant.id), ['uncensored', 'original']);
+  assert.equal(config.modelDir, config.modelVariants[0].modelDir);
+  assert.match(config.modelDir, /Uncensored-FP8/);
 });
 
 test('resolveConfig accepts row overrides', () => {
@@ -44,12 +50,29 @@ test('resolveConfig accepts row overrides', () => {
   assert.equal(config.stateFile, '/tmp/qwen4-state.json');
 });
 
+test('resolveConfig honours modelVariants and defaultVariant', () => {
+  const config = resolveConfig({
+    defaultVariant: 'original',
+    modelVariants: [
+      { id: 'original', label: '原版', modelDir: '/data/models/Qwen4-35B-A3B-FP8', modelName: 'Qwen4-35B-A3B-FP8' },
+      { id: 'uncensored', label: 'Uncensored 1.8', modelDir: '/data/models/Qwen4-35B-A3B-Uncensored-FP8/fp8', modelName: 'Qwen4-35B-A3B-FP8' },
+    ],
+  });
+  assert.equal(config.defaultVariant, 'original');
+  assert.equal(config.modelDir, '/data/models/Qwen4-35B-A3B-FP8');
+  assert.equal(config.modelVariants.length, 2);
+  assert.equal(parseLoadArgs({ mode: 'dual' }, config).value.model, 'original');
+  assert.equal(parseLoadArgs({ mode: 'dual', model: 'uncensored' }, config).value.model, 'uncensored');
+});
+
 test('parseLoadArgs supports single GPU selection and dual TP', () => {
   const config = resolveConfig({});
   const single = parseLoadArgs({ mode: 'single', gpu: 1 }, config);
-  assert.deepEqual(single.value, { mode: 'single', gpu: 1, waitSeconds: 480 });
+  assert.deepEqual(single.value, { mode: 'single', gpu: 1, model: 'uncensored', waitSeconds: 480 });
   const dual = parseLoadArgs({ mode: 'dual' }, config);
-  assert.deepEqual(dual.value, { mode: 'dual', gpu: null, waitSeconds: 480 });
+  assert.deepEqual(dual.value, { mode: 'dual', gpu: null, model: 'uncensored', waitSeconds: 480 });
+  const original = parseLoadArgs({ mode: 'dual', model: 'original' }, config);
+  assert.equal(original.value.model, 'original');
   const noWait = parseLoadArgs({ mode: 'single', wait: false }, config);
   assert.equal(noWait.value.waitSeconds, 0);
   const customWait = parseLoadArgs({ mode: 'dual', wait_seconds: 12 }, config);
@@ -63,6 +86,8 @@ test('parseLoadArgs rejects malformed requests', () => {
   assert.match(parseLoadArgs({ mode: 'dual', wait: 'yes' }, config).error, /wait/);
   assert.match(parseLoadArgs({ mode: 'dual', wait_seconds: 9999 }, config).error, /wait_seconds/);
   assert.match(parseLoadArgs({ mode: 'dual', unknown: 1 }, config).error, /未知参数/);
+  assert.match(parseLoadArgs({ mode: 'dual', model: 'nope' }, config).error, /未知模型/);
+  assert.match(parseLoadArgs({ mode: 'dual', model: 1 }, config).error, /model/);
   assert.match(parseLoadArgs(null, config).error, /对象/);
 });
 
@@ -128,6 +153,40 @@ test('parseStartupProgress follows shard / warmup / HTTP milestones', () => {
   assert.equal(first.shardsTotal, 33);
 });
 
+test('parseKvCacheMetrics reads total tokens and usage from vLLM metrics', () => {
+  const metrics = [
+    '# HELP vllm:kv_cache_usage_perc KV-cache usage.',
+    'vllm:kv_cache_usage_perc{engine="0",model_name="Qwen4-35B-A3B-FP8"} 0.0',
+    'vllm:cache_config_info{_block_size_resolved="True",block_size="1072",engine="0",kv_cache_max_concurrency="4.121",kv_cache_memory_bytes="None",kv_cache_size_tokens="4321181",num_gpu_blocks="4121"} 1.0',
+  ].join('\n');
+  const idle = parseKvCacheMetrics(metrics);
+  assert.equal(idle.totalTokens, 4321181);
+  assert.equal(idle.usagePercent, 0);
+  assert.equal(idle.usedTokens, 0);
+  assert.equal(idle.numGpuBlocks, 4121);
+  assert.equal(idle.blockSize, 1072);
+  assert.equal(idle.maxConcurrency, 4.121);
+  assert.equal(idle.totalGiB, null);
+
+  const busy = parseKvCacheMetrics(metrics.replace('} 0.0\n', '} 0.25\n'));
+  assert.equal(busy.usagePercent, 25);
+  assert.equal(busy.usedTokens, 1080295);
+  assert.equal(parseKvCacheMetrics(''), null);
+});
+
+test('parseKvMemoryFromLog extracts per-GPU KV memory and capacity', () => {
+  const log = [
+    'Worker_TP1: Available KV cache memory: 49.24 GiB',
+    'EngineCore: GPU KV cache size: 4,321,181 tokens, Maximum concurrency for 1,048,576 tokens per request: 4.12x',
+    'Worker_TP0: Current kv cache memory in use is 49.24 GiB.',
+  ].join('\n');
+  const parsed = parseKvMemoryFromLog(log);
+  assert.equal(parsed.perGpuGiB, 49.24);
+  assert.equal(parsed.totalTokens, 4321181);
+  assert.equal(parsed.maxConcurrency, 4.12);
+  assert.equal(parseKvMemoryFromLog('no kv lines'), null);
+});
+
 test('Host registers authenticated routes and rejects a bad load body without side effects', async () => {
   const routes = new Map();
   const cleaned = [];
@@ -160,6 +219,14 @@ test('Host registers authenticated routes and rejects a bad load body without si
   const payload = await response.json();
   assert.equal(payload.ok, false);
   assert.equal(payload.code, 'invalid_arguments');
+
+  const modelResponse = await routes.get(LOAD_PATH).fetch(new Request('http://127.0.0.1:3080/api/qwen4.load', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ mode: 'dual', model: 'unknown-model' }),
+  }));
+  assert.equal(modelResponse.status, 400);
+  assert.match((await modelResponse.json()).message, /未知模型/);
 
   const unloadResponse = await routes.get(UNLOAD_PATH).fetch(new Request('http://127.0.0.1:3080/api/qwen4.unload', {
     method: 'POST',
@@ -228,6 +295,9 @@ test('client module registers its locale and composer-dock slot', async () => {
   assert.ok(locales[0].dictionaries.zh['panel.title']);
   assert.equal(locales[0].dictionaries.zh['pill.label'], '模型');
   assert.equal(locales[0].dictionaries.en['pill.label'], 'Model');
+  assert.equal(locales[0].dictionaries.zh['variant.original'], '原版');
+  assert.equal(locales[0].dictionaries.en['variant.original'], 'Original');
+  assert.equal(locales[0].dictionaries.zh['label.kvTotal'], 'KV 总量');
   assert.ok(slots.some((entry) => entry.injected === 'conversation.composer.dock'));
   assert.ok(slots.some((entry) => entry.registered?.name === 'conversation.composer.dock'
     && entry.registered?.id === 'qwen4-service' && entry.registered?.locale === 'qwen4Service'));

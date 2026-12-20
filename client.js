@@ -49,9 +49,13 @@ window.__ModuleLoader__.load({
       'section.model': 'Loaded model',
       'section.loading': 'Loading model',
       'section.target': 'Model to load',
+      'section.variant': 'Model version',
       'section.mode': 'Load mode',
       'label.model': 'Model',
+      'label.variant': 'Version',
       'label.context': 'Context',
+      'label.kvTotal': 'KV total',
+      'label.kvUsed': 'KV used',
       'label.mode': 'Mode',
       'label.service': 'Service',
       'label.mtp': 'MTP',
@@ -59,11 +63,13 @@ window.__ModuleLoader__.load({
       'label.path': 'Model path',
       'label.log': 'Log',
       'unit.tokens': 'tokens',
+      'variant.original': 'Original',
+      'variant.uncensored': 'Uncensored 1.8',
       'mode.single': 'Single GPU {gpu}',
       'mode.dual': 'Dual TP=2',
       'mode.dualGPUs': 'Dual TP=2 (GPU {gpus})',
       'mode.singleGPUs': 'Single GPU {gpu}',
-      'mode.locked': 'Unload the current model before switching mode.',
+      'mode.locked': 'Unload the current model before switching its version or mode.',
       'mode.hint': 'Loading takes about 5-6 minutes. You can close this panel; loading continues in the background.',
       'mtp.off': 'off',
       'mtp.label': '{n} draft tokens',
@@ -95,7 +101,7 @@ window.__ModuleLoader__.load({
       'action.close': 'Close',
       'confirm.unload': 'Unloading interrupts active requests. Stop Qwen4?',
       'confirm.stop': 'Stop the current load?',
-      'hint.stopped': 'Select a mode and load the model.',
+      'hint.stopped': 'Select a model version and mode, then load.',
       'hint.portInUse': 'Another process holds port 8100; Qwen4 was not started. Free the port first.',
       'hint.starting': 'Loading in progress. You can close this panel; the server keeps loading.',
       'hint.unhealthy': 'Port 8100 is listening but /health is failing. Unload and retry.',
@@ -130,9 +136,13 @@ window.__ModuleLoader__.load({
       'section.model': '已加载模型',
       'section.loading': '正在加载的模型',
       'section.target': '待加载模型',
+      'section.variant': '模型版本',
       'section.mode': '加载模式',
       'label.model': '模型',
+      'label.variant': '版本',
       'label.context': '上下文',
+      'label.kvTotal': 'KV 总量',
+      'label.kvUsed': 'KV 已用',
       'label.mode': '模式',
       'label.service': '服务',
       'label.mtp': 'MTP',
@@ -140,11 +150,13 @@ window.__ModuleLoader__.load({
       'label.path': '模型路径',
       'label.log': '日志',
       'unit.tokens': 'tokens',
+      'variant.original': '原版',
+      'variant.uncensored': 'Uncensored 1.8',
       'mode.single': '单卡 GPU {gpu}',
       'mode.dual': '双卡 TP=2',
       'mode.dualGPUs': '双卡 TP=2（GPU {gpus}）',
       'mode.singleGPUs': '单卡 GPU {gpu}',
-      'mode.locked': '当前模型运行中；先卸载再切换模式。',
+      'mode.locked': '当前模型运行中；先卸载再切换模型版本或模式。',
       'mode.hint': '加载约需 5–6 分钟，可关闭本面板；服务会在后台继续加载。',
       'mtp.off': '关闭',
       'mtp.label': '{n} 个投机 token',
@@ -176,7 +188,7 @@ window.__ModuleLoader__.load({
       'action.close': '关闭',
       'confirm.unload': '卸载会中断正在进行的请求，确认停止 Qwen4？',
       'confirm.stop': '停止当前的加载？',
-      'hint.stopped': '选择模式后加载模型。',
+      'hint.stopped': '选择模型版本和模式后加载。',
       'hint.portInUse': '8100 被其他进程占用，Qwen4 没有启动；请先释放端口。',
       'hint.starting': '正在加载，可关闭面板，服务会在后台继续加载。',
       'hint.unhealthy': '8100 在监听但 /health 未通过；可先卸载再重试。',
@@ -247,6 +259,7 @@ window.__ModuleLoader__.load({
 .q4-progress-note{color:var(--dsw-alias-label-tertiary);font-size:11px}
 .q4-modes{display:flex;flex-direction:column;gap:6px}
 .q4-mode-row{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px}
+.q4-mode-row--2{grid-template-columns:repeat(2,minmax(0,1fr))}
 .q4-mode{appearance:none;border:.5px solid var(--dsw-alias-border-l4);height:28px;padding:0 8px;border-radius:6px;
   background:transparent;color:var(--dsw-alias-label-secondary);font:inherit;font-size:11px;cursor:pointer;
   white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
@@ -343,6 +356,20 @@ window.__ModuleLoader__.load({
       return `${(used / 1024).toFixed(1)}/${Math.round(total / 1024)}G`;
     }
 
+    /** Integer with thousands separators, for KV token counts. */
+    function integerText(value) {
+      return typeof value === 'number' && Number.isFinite(value) ? value.toLocaleString('en-US') : '—';
+    }
+
+    /** Usage percent with useful precision for small values. */
+    function percentText(value) {
+      if (typeof value !== 'number' || !Number.isFinite(value)) return '—';
+      if (value <= 0) return '0.0%';
+      if (value < 0.1) return `${value.toFixed(3)}%`;
+      if (value < 10) return `${value.toFixed(2)}%`;
+      return `${value.toFixed(1)}%`;
+    }
+
     /**
      * One action request against the authenticated Host routes.
      * Returns the parsed payload even for `ok:false`; network/HTTP failures throw.
@@ -389,15 +416,23 @@ window.__ModuleLoader__.load({
         ),
         [translate],
       );
+      const variantLabelFor = React.useCallback((entry) => {
+        if (!entry) return '—';
+        const key = `variant.${entry.id}`;
+        const localized = translate(key);
+        return localized === key ? (entry.label ?? entry.id) : localized;
+      }, [translate]);
 
       const [view, setView] = React.useState({ phase: 'loading', data: null, error: null, updatedAt: 0 });
       const [open, setOpen] = React.useState(false);
       const [position, setPosition] = React.useState(undefined);
       const [selection, setSelection] = React.useState('dual');
+      const [modelSelection, setModelSelection] = React.useState('uncensored');
       const [busy, setBusy] = React.useState(null);
       const [notice, setNotice] = React.useState(null);
       const [confirming, setConfirming] = React.useState(null);
       const selectionTouched = React.useRef(false);
+      const modelTouched = React.useRef(false);
       const anchorRef = React.useRef(null);
       const pillRef = React.useRef(null);
       const panelRef = React.useRef(null);
@@ -452,6 +487,25 @@ window.__ModuleLoader__.load({
       const active = serviceStatus === 'running' || serviceStatus === 'starting' || serviceStatus === 'unhealthy';
       const selectedOption = modeById(selection);
       const selectedGpus = modeGpus(selectedOption);
+      const configuredVariants = Array.isArray(configured?.variants)
+        ? configured.variants.filter((entry) => entry !== null && typeof entry === 'object' && typeof entry.id === 'string')
+        : [];
+      const variantKey = configuredVariants.map((entry) => entry.id).join(',');
+      const defaultVariantId = configured?.defaultVariant
+        ?? configured?.variant
+        ?? configuredVariants[0]?.id
+        ?? 'uncensored';
+      const selectedVariant = configuredVariants.find((entry) => entry.id === modelSelection)
+        ?? configuredVariants.find((entry) => entry.id === defaultVariantId)
+        ?? configuredVariants[0]
+        ?? { id: 'uncensored', label: 'Uncensored 1.8', modelDir: '', modelName: configured?.model ?? '—' };
+      const activeVariant = service?.variant
+        ? (configuredVariants.find((entry) => entry.id === service.variant)
+          ?? { id: service.variant, label: service.variantLabel ?? service.variant,
+            modelDir: service.modelPath ?? '', modelName: service.model ?? '—' })
+        : null;
+      const displayVariant = active ? activeVariant : selectedVariant;
+      const displayVariantLabel = variantLabelFor(displayVariant);
 
       // Keep the selected mode in sync with a running service unless the user
       // already touched the selector; after unload the last choice is retained.
@@ -462,6 +516,19 @@ window.__ModuleLoader__.load({
           setSelection(`single:${service.gpus[0]}`);
         }
       }, [service?.mode, service?.gpus?.[0], service?.status]);
+
+      // Reflect whatever variant the live service reports (or the last state
+      // variant when stopped). A stopped manual choice is kept until a new
+      // variant becomes active.
+      React.useEffect(() => {
+        if (service?.variant && configuredVariants.some((entry) => entry.id === service.variant)) {
+          setModelSelection(service.variant);
+          return;
+        }
+        if (view.phase === 'ready' && !modelTouched.current) {
+          setModelSelection(defaultVariantId);
+        }
+      }, [service?.variant, view.phase, defaultVariantId, variantKey]);
 
       // Place the panel above the pill, clamped to the viewport.
       React.useLayoutEffect(() => {
@@ -565,6 +632,14 @@ window.__ModuleLoader__.load({
         setConfirming(null);
       };
 
+      const selectVariant = (entry) => {
+        if (active || busy !== null) return;
+        modelTouched.current = true;
+        setModelSelection(entry.id);
+        setNotice(null);
+        setConfirming(null);
+      };
+
       const load = async () => {
         if (busy !== null || active) return;
         setBusy('load');
@@ -574,6 +649,9 @@ window.__ModuleLoader__.load({
           const body = selectedOption.mode === 'dual'
             ? { mode: 'dual' }
             : { mode: 'single', gpu: selectedOption.gpu };
+          if (configuredVariants.some((entry) => entry.id === selectedVariant.id)) {
+            body.model = selectedVariant.id;
+          }
           const reply = await requestJson(ROUTES.load, {
             method: 'POST',
             body: JSON.stringify(body),
@@ -653,11 +731,11 @@ window.__ModuleLoader__.load({
         ? translate('status.loading')
         : offline ? translate('hint.offline') : translate('hint.stopped');
       const modelName = active
-        ? (service?.model ?? configured?.model ?? '—')
-        : (configured?.model ?? service?.model ?? '—');
+        ? (service?.model ?? displayVariant.modelName ?? configured?.model ?? '—')
+        : (displayVariant.modelName ?? configured?.model ?? '—');
       const modelPath = active
-        ? (service?.modelPath ?? configured?.modelPath ?? '—')
-        : (configured?.modelPath ?? service?.modelPath ?? '—');
+        ? (service?.modelPath ?? displayVariant.modelDir ?? configured?.modelPath ?? '—')
+        : (displayVariant.modelDir ?? configured?.modelPath ?? '—');
       const contextValue = active
         ? (service?.context ?? configured?.context ?? null)
         : (configured?.context ?? service?.context ?? null);
@@ -683,6 +761,29 @@ window.__ModuleLoader__.load({
           : '—';
       const logPath = service?.logPath ?? null;
 
+      const kvCache = service?.kvCache ?? null;
+      const showKv = serviceStatus === 'running' && kvCache !== null
+        && (kvCache.totalTokens != null || kvCache.usagePercent != null || kvCache.totalGiB != null);
+      const kvTotalParts = [];
+      const kvUsedParts = [];
+      if (showKv) {
+        if (kvCache.totalTokens != null) kvTotalParts.push(`${integerText(kvCache.totalTokens)} tokens`);
+        if (kvCache.totalGiB != null) kvTotalParts.push(`${kvCache.totalGiB.toFixed(2)} GiB`);
+        if (kvCache.usagePercent != null) kvUsedParts.push(percentText(kvCache.usagePercent));
+        if (kvCache.usedTokens != null) kvUsedParts.push(`${integerText(kvCache.usedTokens)} tokens`);
+        if (kvCache.usedGiB != null) kvUsedParts.push(`${kvCache.usedGiB.toFixed(2)} GiB`);
+      }
+      const kvTotalValue = kvTotalParts.join(' · ') || '—';
+      const kvUsedValue = kvUsedParts.join(' · ') || '—';
+      const kvTotalTitle = showKv
+        ? [
+            kvCache.maxConcurrency != null && contextValue ? `${kvCache.maxConcurrency.toFixed(2)}× ${shortContext(contextValue)}` : '',
+            kvCache.perGpuGiB != null && Number.isInteger(service?.tp)
+              ? `${kvCache.perGpuGiB.toFixed(2)} GiB/GPU × ${service.tp}` : '',
+          ].filter((part) => part !== '').join(' · ')
+        : '';
+      const kvUsedTitle = showKv && kvCache.usedGiB != null ? `${kvCache.usedGiB.toFixed(2)} GiB` : '';
+
       const showModelInfo = view.phase === 'ready';
       const logTail = Array.isArray(view.data?.logTail) ? view.data.logTail.slice(-LOG_TAIL_LINES) : [];
       const showLog = logTail.length > 0 && serviceStatus !== 'running' && view.phase === 'ready';
@@ -702,10 +803,14 @@ window.__ModuleLoader__.load({
       const contextShort = serviceStatus === 'running' && contextValue
         ? shortContext(contextValue)
         : '';
+      const kvPill = showKv && kvCache.usagePercent != null
+        ? `KV ${percentText(kvCache.usagePercent)}${kvCache.usedTokens != null && kvCache.totalTokens != null
+          ? ` · ${integerText(kvCache.usedTokens)} / ${integerText(kvCache.totalTokens)} tokens` : ''}`
+        : '';
       const pillTitle = [
         translate('pill.aria'),
-        service ? `${badgeLabel}${service.mode ? ` · ${infoMode}` : ''}` : badgeLabel,
-        contextShort ? `${translate('label.context')} ${contextShort}` : '',
+        service ? `${displayVariantLabel} · ${badgeLabel}${service.mode ? ` · ${infoMode}` : ''}` : badgeLabel,
+        showKv ? kvPill : (contextShort ? `${translate('label.context')} ${contextShort}` : ''),
         service?.baseUrl ?? '',
         view.error ?? '',
       ].filter((line) => line !== '').join('\n');
@@ -772,35 +877,58 @@ window.__ModuleLoader__.load({
 
       let overlay = null;
       if (open) {
-        const rows = showModelInfo ? [
-          h('div', { className: 'q4-row', key: 'model' },
-            h('span', { className: 'q4-row-label' }, translate('label.model')),
-            h('span', { className: 'q4-row-value', title: modelName }, modelName)),
-          h('div', { className: 'q4-row', key: 'context' },
-            h('span', { className: 'q4-row-label' }, translate('label.context')),
-            h('span', { className: 'q4-row-value', title: contextValue ?? '' }, contextText(contextValue))),
-          h('div', { className: 'q4-row', key: 'mode' },
-            h('span', { className: 'q4-row-label' }, translate('label.mode')),
-            h('span', { className: 'q4-row-value' }, infoMode)),
-          h('div', { className: 'q4-row', key: 'service' },
-            h('span', { className: 'q4-row-label' }, translate('label.service')),
-            h('span', { className: 'q4-row-value', title: service?.baseUrl ?? '' }, serviceValue)),
-          h('div', { className: 'q4-row', key: 'mtp' },
-            h('span', { className: 'q4-row-label' }, translate('label.mtp')),
-            h('span', { className: 'q4-row-value' },
-              typeof mtpValue === 'number'
-                ? (mtpValue > 0 ? format('mtp.label', { n: mtpValue }) : translate('mtp.off'))
-                : '—')),
-          h('div', { className: 'q4-row', key: 'memory' },
-            h('span', { className: 'q4-row-label' }, translate('label.memory')),
-            h('span', { className: 'q4-row-value' }, memoryValue)),
-          h('div', { className: 'q4-row is-stack', key: 'path' },
-            h('span', { className: 'q4-row-label' }, translate('label.path')),
-            h('span', { className: 'q4-row-value is-small is-mono', title: modelPath }, modelPath)),
-          logPath === null ? null : h('div', { className: 'q4-row is-stack', key: 'log' },
-            h('span', { className: 'q4-row-label' }, translate('label.log')),
-            h('span', { className: 'q4-row-value is-small is-mono', title: logPath }, logPath)),
-        ] : [];
+        const rows = [];
+        if (showModelInfo) {
+          rows.push(
+            h('div', { className: 'q4-row', key: 'model' },
+              h('span', { className: 'q4-row-label' }, translate('label.model')),
+              h('span', { className: 'q4-row-value', title: modelName }, modelName)),
+          );
+          if (displayVariantLabel !== '—') {
+            rows.push(h('div', { className: 'q4-row', key: 'variant' },
+              h('span', { className: 'q4-row-label' }, translate('label.variant')),
+              h('span', { className: 'q4-row-value' }, displayVariantLabel)));
+          }
+          if (showKv) {
+            rows.push(
+              h('div', { className: 'q4-row', key: 'kv-total' },
+                h('span', { className: 'q4-row-label' }, translate('label.kvTotal')),
+                h('span', { className: 'q4-row-value', title: kvTotalTitle === '' ? undefined : kvTotalTitle }, kvTotalValue)),
+              h('div', { className: 'q4-row', key: 'kv-used' },
+                h('span', { className: 'q4-row-label' }, translate('label.kvUsed')),
+                h('span', { className: 'q4-row-value', title: kvUsedTitle === '' ? undefined : kvUsedTitle }, kvUsedValue)),
+            );
+          } else {
+            rows.push(h('div', { className: 'q4-row', key: 'context' },
+              h('span', { className: 'q4-row-label' }, translate('label.context')),
+              h('span', { className: 'q4-row-value', title: contextValue ?? '' }, contextText(contextValue))));
+          }
+          rows.push(
+            h('div', { className: 'q4-row', key: 'mode' },
+              h('span', { className: 'q4-row-label' }, translate('label.mode')),
+              h('span', { className: 'q4-row-value' }, infoMode)),
+            h('div', { className: 'q4-row', key: 'service' },
+              h('span', { className: 'q4-row-label' }, translate('label.service')),
+              h('span', { className: 'q4-row-value', title: service?.baseUrl ?? '' }, serviceValue)),
+            h('div', { className: 'q4-row', key: 'mtp' },
+              h('span', { className: 'q4-row-label' }, translate('label.mtp')),
+              h('span', { className: 'q4-row-value' },
+                typeof mtpValue === 'number'
+                  ? (mtpValue > 0 ? format('mtp.label', { n: mtpValue }) : translate('mtp.off'))
+                  : '—')),
+            h('div', { className: 'q4-row', key: 'memory' },
+              h('span', { className: 'q4-row-label' }, translate('label.memory')),
+              h('span', { className: 'q4-row-value' }, memoryValue)),
+            h('div', { className: 'q4-row is-stack', key: 'path' },
+              h('span', { className: 'q4-row-label' }, translate('label.path')),
+              h('span', { className: 'q4-row-value is-small is-mono', title: modelPath }, modelPath)),
+          );
+          if (logPath !== null) {
+            rows.push(h('div', { className: 'q4-row is-stack', key: 'log' },
+              h('span', { className: 'q4-row-label' }, translate('label.log')),
+              h('span', { className: 'q4-row-value is-small is-mono', title: logPath }, logPath)));
+          }
+        }
 
         const progressBlock = showProgress
           ? h('div', { className: 'q4-progress', role: 'status', 'aria-live': 'polite' },
@@ -814,6 +942,19 @@ window.__ModuleLoader__.load({
               h('div', { className: 'q4-progress-meta' },
                 h('span', null, elapsed === '' ? translate('progress.waiting') : format('progress.elapsed', { time: elapsed })),
                 h('span', null, translate('progress.note'))))
+          : null;
+
+        const variantRow = configuredVariants.length > 1
+          ? h('div', { className: 'q4-modes' },
+              h('div', { className: 'q4-mode-row q4-mode-row--2', role: 'group', 'aria-label': translate('section.variant') },
+                configuredVariants.map((entry) => h('button', {
+                  key: entry.id,
+                  type: 'button',
+                  className: 'q4-mode',
+                  'aria-pressed': modelSelection === entry.id,
+                  disabled: active || busy !== null,
+                  onClick: () => selectVariant(entry),
+                }, variantLabelFor(entry)))))
           : null;
 
         const modeRow = h('div', { className: 'q4-modes' },
@@ -915,6 +1056,9 @@ window.__ModuleLoader__.load({
           h('span', { className: 'q4-info-title' }, infoTitle),
           rows.length > 0 ? h('div', { className: 'q4-info' }, rows) : h('p', { className: 'q4-note' }, placeholder)),
         progressBlock,
+        variantRow === null ? null : h('div', { className: 'q4-section' },
+          h('span', { className: 'q4-info-title' }, translate('section.variant')),
+          variantRow),
         h('div', { className: 'q4-section' },
           h('span', { className: 'q4-info-title' }, translate('section.mode')),
           modeRow),
@@ -933,7 +1077,7 @@ window.__ModuleLoader__.load({
             type: 'button',
             className: 'q4-pill',
             title: pillTitle,
-            'aria-label': `${translate('pill.aria')}: ${badgeLabel}${service?.mode ? `, ${infoMode}` : ''}${contextShort === '' ? '' : `, ${translate('label.context')} ${contextShort}`}`,
+            'aria-label': `${translate('pill.aria')}: ${badgeLabel}${service?.mode ? `, ${infoMode}` : ''}${service?.variant ? `, ${displayVariantLabel}` : ''}${showKv && kvCache.usagePercent != null ? `, KV ${percentText(kvCache.usagePercent)}` : (contextShort === '' ? '' : `, ${translate('label.context')} ${contextShort}`)}`,
             'aria-expanded': open,
             'aria-haspopup': 'dialog',
             onClick: () => { if (open) closePanel(false); else setOpen(true); },

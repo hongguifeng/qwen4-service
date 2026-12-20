@@ -95,11 +95,13 @@ export function apply(ctx, rawConfig = {}) {
         try {
           // The UI gets an immediate answer and follows the load with status
           // polling; the background process keeps loading if the panel closes.
-          const result = await loadQwen4(config, {
+          const rawArgs = {
             mode: body.mode,
             gpu: body.gpu,
             wait: false,
-          }, { log });
+          };
+          if (body.model !== undefined) rawArgs.model = body.model;
+          const result = await loadQwen4(config, rawArgs, { log });
           return json(result, statusFor(result));
         } catch (error) {
           log.error?.(`qwen4-service: load failed: ${safeErrorMessage(error)}`);

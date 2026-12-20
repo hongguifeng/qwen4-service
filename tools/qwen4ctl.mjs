@@ -4,8 +4,8 @@
  *
  *   node tools/qwen4ctl.mjs status [--tail-lines 8] [--json]
  *   node tools/qwen4ctl.mjs unload [--wait-seconds 60] [--json]
- *   node tools/qwen4ctl.mjs load --mode single --gpu 1 [--wait-seconds 480] [--json]
- *   node tools/qwen4ctl.mjs load --mode dual [--wait-seconds 480] [--json]
+ *   node tools/qwen4ctl.mjs load --mode single --gpu 1 [--model uncensored|original] [--wait-seconds 480] [--json]
+ *   node tools/qwen4ctl.mjs load --mode dual [--model uncensored|original] [--wait-seconds 480] [--json]
  *
  * Uses the plugin defaults (cordis.patch.yml is not parsed). The DSH tools use
  * the profile row config, so edit that file for persistent overrides.
@@ -16,13 +16,14 @@ import { loadQwen4, resolveConfig, statusQwen4, unloadQwen4 } from '../lib/qwen4
 
 const USAGE = `Usage:
   qwen4ctl status [--tail-lines N] [--json]
-  qwen4ctl load --mode single --gpu 0|1 [--wait-seconds N] [--json]
-  qwen4ctl load --mode dual [--wait-seconds N] [--json]
+  qwen4ctl load --mode single --gpu 0|1 [--model ID] [--wait-seconds N] [--json]
+  qwen4ctl load --mode dual [--model ID] [--wait-seconds N] [--json]
   qwen4ctl unload [--wait-seconds N] [--json]
 
 Options:
   --mode single|dual     required for load
   --gpu INDEX            single mode only (default 0)
+  --model ID             model variant (uncensored|original; default uncensored)
   --wait-seconds N       load default 480, unload default 60; 0 = do not wait
   --tail-lines N         status log tail (default 8); 0 = omit
   --json                 print the raw result JSON
@@ -51,6 +52,9 @@ function parseArgv(argv) {
       const gpu = Number.parseInt(raw, 10);
       if (!Number.isInteger(gpu)) throw new Error('--gpu 必须是整数');
       options.gpu = gpu;
+    } else if (arg === '--model') {
+      options.model = takeValue(arg, index);
+      index += 1;
     } else if (arg === '--wait-seconds') {
       const raw = takeValue(arg, index);
       index += 1;
@@ -125,6 +129,7 @@ async function main() {
     }
     const rawArgs = { mode: options.mode };
     if (options.gpu !== undefined) rawArgs.gpu = options.gpu;
+    if (options.model !== undefined) rawArgs.model = options.model;
     if (options.waitSeconds !== undefined) rawArgs.wait_seconds = options.waitSeconds;
     result = await loadQwen4(config, rawArgs, { log: logger, signal: controller.signal });
   } else {
