@@ -29,6 +29,16 @@ test('resolveConfig fills defaults and clamps bad values', () => {
   assert.equal(config.modelDir, config.modelVariants[0].modelDir);
   assert.equal(config.modelDir, '/data/models/Qwen4-35B-A3B-FP8');
   assert.equal(config.bindHost, '127.0.0.1');
+  // DFlash2 is the default speculative decoding since 2026-12-22.
+  assert.equal(config.specMethod, 'dflash');
+  assert.equal(config.draftModel, '/mnt/nvme/models/Qwen4-35B-A3B-DFlash2');
+  assert.equal(config.dflashTokens, 7);
+  assert.equal(config.dflashBlockSize, 2304);
+  assert.equal(config.languageModelOnly, true);
+  assert.equal(config.mtp, 3);
+  // Unknown methods fall back to the default instead of breaking startup.
+  assert.equal(resolveConfig({ specMethod: 'eagle' }).specMethod, 'dflash');
+  assert.equal(resolveConfig({ specMethod: 'mtp' }).specMethod, 'mtp');
 });
 
 test('resolveConfig accepts row overrides', () => {
@@ -132,6 +142,44 @@ test('buildServiceEnv maps mode to GPU/TP variables', () => {
   const dual = buildServiceEnv(config, { mode: 'dual', gpu: null, gpus: [0, 1], tp: 2 });
   assert.equal(dual.QWEN_GPU, '0,1');
   assert.equal(dual.QWEN_TP, '2');
+});
+
+test('buildServiceEnv defaults to DFlash2 with the measured recipe', () => {
+  const config = resolveConfig({ modelDir: '/models/qwen4', seqs: 4 });
+  const env = buildServiceEnv(config, { mode: 'dual', gpu: null, gpus: [0, 1], tp: 2 });
+  assert.equal(env.QWEN_SPEC_METHOD, 'dflash');
+  assert.equal(env.QWEN_DRAFT_MODEL, '/mnt/nvme/models/Qwen4-35B-A3B-DFlash2');
+  assert.equal(env.QWEN_DFLASH_TOKENS, '7');
+  // 7 drafts -> QSA ring 12 rows; the block size must divide the mamba page.
+  assert.equal(env.QWEN_BLOCK_SIZE, '2304');
+  // The verified DFlash2 recipe runs a single request at a time.
+  assert.equal(env.QWEN_SEQS, '1');
+  assert.equal(env.QWEN_LANGUAGE_MODEL_ONLY, '1');
+  // MTP values are still passed; the launcher ignores them for dflash.
+  assert.equal(env.QWEN_MTP, '3');
+});
+
+test('buildServiceEnv honours dflash overrides and the mtp fallback', () => {
+  const dflash = resolveConfig({
+    draftModel: '/models/draft',
+    dflashTokens: 5,
+    dflashBlockSize: 1152,
+    languageModelOnly: false,
+  });
+  const dflashEnv = buildServiceEnv(dflash, { mode: 'single', gpu: 0, gpus: [0], tp: 1 });
+  assert.equal(dflashEnv.QWEN_DRAFT_MODEL, '/models/draft');
+  assert.equal(dflashEnv.QWEN_DFLASH_TOKENS, '5');
+  assert.equal(dflashEnv.QWEN_BLOCK_SIZE, '1152');
+  assert.equal(dflashEnv.QWEN_LANGUAGE_MODEL_ONLY, undefined);
+
+  const mtp = resolveConfig({ specMethod: 'mtp', mtp: 2, seqs: 4 });
+  const mtpEnv = buildServiceEnv(mtp, { mode: 'dual', gpu: null, gpus: [0, 1], tp: 2 });
+  assert.equal(mtpEnv.QWEN_SPEC_METHOD, 'mtp');
+  assert.equal(mtpEnv.QWEN_MTP, '2');
+  assert.equal(mtpEnv.QWEN_DRAFT_MODEL, undefined);
+  assert.equal(mtpEnv.QWEN_BLOCK_SIZE, undefined);
+  assert.equal(mtpEnv.QWEN_LANGUAGE_MODEL_ONLY, undefined);
+  assert.equal(mtpEnv.QWEN_SEQS, '4');
 });
 
 test('parseStartupProgress follows shard / warmup / HTTP milestones', () => {

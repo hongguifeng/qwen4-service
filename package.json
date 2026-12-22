@@ -1,8 +1,8 @@
 {
   "name": "@local/qwen4-service",
-  "version": "1.3.0",
+  "version": "1.4.0",
   "private": true,
-  "description": "Qwen4 model-service UI: composer-dock pill and panel with original/Uncensored model selection, KV-cache totals/usage, single-GPU or dual TP=2 load/unload, startup progress, and optional LAN bind.",
+  "description": "Qwen4 model-service UI: composer-dock pill and panel with original/Uncensored model selection, DFlash2 (default) or MTP speculative decoding, KV-cache totals/usage, single-GPU or dual TP=2 load/unload, startup progress, and optional LAN bind.",
   "type": "module",
   "exports": {
     ".": "./index.js",

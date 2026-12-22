@@ -55,7 +55,7 @@ window.__ModuleLoader__.load({
       'label.kvUsed': 'KV used',
       'label.mode': 'Mode',
       'label.service': 'Service',
-      'label.mtp': 'MTP',
+      'label.spec': 'Speculative decoding',
       'label.memory': 'VRAM',
       'label.path': 'Model path',
       'label.log': 'Log',
@@ -68,8 +68,9 @@ window.__ModuleLoader__.load({
       'mode.singleGPUs': 'Single GPU {gpu}',
       'mode.locked': 'Unload the current model before switching its version or mode.',
       'mode.hint': 'Loading takes about 5-6 minutes. You can close this panel; loading continues in the background.',
-      'mtp.off': 'off',
-      'mtp.label': '{n} draft tokens',
+      'spec.dflash': 'DFlash2 · {n} drafts/step',
+      'spec.mtp': 'MTP · {n} drafts/step',
+      'spec.mtpOff': 'MTP off',
       'progress.label': '{percent}% · {stage}',
       'progress.shards': '{done}/{total} shards',
       'progress.elapsed': '{time} elapsed',
@@ -78,7 +79,7 @@ window.__ModuleLoader__.load({
       'stage.starting': 'Starting process',
       'stage.engine': 'Initializing engine',
       'stage.weights': 'Loading main weights',
-      'stage.draft': 'Loading MTP weights',
+      'stage.draft': 'Loading draft weights',
       'stage.graph': 'Capturing CUDA graphs',
       'stage.warmup': 'Warming Qwen4 kernels',
       'stage.http': 'Starting HTTP server',
@@ -142,7 +143,7 @@ window.__ModuleLoader__.load({
       'label.kvUsed': 'KV 已用',
       'label.mode': '模式',
       'label.service': '服务',
-      'label.mtp': 'MTP',
+      'label.spec': '投机解码',
       'label.memory': '显存',
       'label.path': '模型路径',
       'label.log': '日志',
@@ -155,8 +156,9 @@ window.__ModuleLoader__.load({
       'mode.singleGPUs': '单卡 GPU {gpu}',
       'mode.locked': '当前模型运行中；先卸载再切换模型版本或模式。',
       'mode.hint': '加载约需 5–6 分钟，可关闭本面板；服务会在后台继续加载。',
-      'mtp.off': '关闭',
-      'mtp.label': '{n} 个投机 token',
+      'spec.dflash': 'DFlash2 · 每步 {n} 个草稿',
+      'spec.mtp': 'MTP · 每步 {n} 个草稿',
+      'spec.mtpOff': 'MTP 关闭',
       'progress.label': '{percent}% · {stage}',
       'progress.shards': '{done}/{total} 分片',
       'progress.elapsed': '已用 {time}',
@@ -165,7 +167,7 @@ window.__ModuleLoader__.load({
       'stage.starting': '启动进程',
       'stage.engine': '初始化推理引擎',
       'stage.weights': '加载主模型权重',
-      'stage.draft': '加载 MTP 权重',
+      'stage.draft': '加载草稿权重',
       'stage.graph': '捕获 CUDA Graph',
       'stage.warmup': '预热 Qwen4 内核',
       'stage.http': '启动 HTTP 服务',
@@ -722,9 +724,39 @@ window.__ModuleLoader__.load({
       const contextValue = active
         ? (service?.context ?? configured?.context ?? null)
         : (configured?.context ?? service?.context ?? null);
-      const mtpValue = active
-        ? (service?.mtp ?? configured?.mtp ?? null)
-        : (configured?.mtp ?? service?.mtp ?? null);
+      // Speculative decoding row: DFlash2 or MTP, whichever the running
+      // service (or the load configuration) actually uses.
+      const specInfo = (() => {
+        const method = active
+          ? (service?.specMethod ?? configured?.specMethod ?? null)
+          : (configured?.specMethod ?? service?.specMethod ?? null);
+        if (method === 'dflash') {
+          const n = active
+            ? (service?.specTokens ?? configured?.dflashTokens ?? null)
+            : (configured?.dflashTokens ?? service?.specTokens ?? null);
+          const title = (active ? service?.draftModel : configured?.draftModel) ?? '';
+          return {
+            label: format('spec.dflash', { n: n ?? '?' }),
+            title,
+          };
+        }
+        if (method === 'mtp') {
+          const n = active
+            ? (service?.specTokens ?? configured?.mtp ?? null)
+            : (configured?.mtp ?? service?.specTokens ?? null);
+          return typeof n === 'number' && n > 0
+            ? { label: format('spec.mtp', { n }), title: '' }
+            : { label: translate('spec.mtpOff'), title: '' };
+        }
+        // Legacy fallback: no method recorded (old state rows).
+        const legacy = active ? service?.mtp : configured?.mtp;
+        if (typeof legacy === 'number') {
+          return legacy > 0
+            ? { label: format('spec.mtp', { n: legacy }), title: '' }
+            : { label: translate('spec.mtpOff'), title: '' };
+        }
+        return { label: '—', title: '' };
+      })();
       const infoMode = active
         ? (service?.mode === 'dual'
           ? format('mode.dualGPUs', { gpus: (service.gpus ?? [0, 1]).join(',') })
@@ -883,12 +915,10 @@ window.__ModuleLoader__.load({
             h('div', { className: 'q4-row', key: 'service' },
               h('span', { className: 'q4-row-label' }, translate('label.service')),
               h('span', { className: 'q4-row-value', title: service?.baseUrl ?? '' }, serviceValue)),
-            h('div', { className: 'q4-row', key: 'mtp' },
-              h('span', { className: 'q4-row-label' }, translate('label.mtp')),
-              h('span', { className: 'q4-row-value' },
-                typeof mtpValue === 'number'
-                  ? (mtpValue > 0 ? format('mtp.label', { n: mtpValue }) : translate('mtp.off'))
-                  : '—')),
+            h('div', { className: 'q4-row', key: 'spec' },
+              h('span', { className: 'q4-row-label' }, translate('label.spec')),
+              h('span', { className: 'q4-row-value', title: specInfo.title === '' ? undefined : specInfo.title },
+                specInfo.label)),
           );
         }
 

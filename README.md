@@ -3,7 +3,8 @@
 在 Harness Web UI 输入框下方的 **composer dock** 增加一个 Qwen4 状态小胶囊（和 GPU 温度胶囊相邻）。
 胶囊只显示一个状态点 + `模型`（英文 locale 为 `Model`），加载状态只通过点的颜色/闪动表示；
 点开后是模型服务面板：显示当前已加载模型的名称、版本（原版 / Uncensored 1.8）、
-KV 缓存总量与已用量、模式/GPU、MTP、PID，并提供**加载 / 卸载**、
+KV 缓存总量与已用量、模式/GPU、**投机解码（默认 DFlash2，面板按实际运行方式动态显示
+DFlash2/MTP）**、PID，并提供**加载 / 卸载**、
 单卡（GPU 0 或 1）或双卡 TP=2、原版/Uncensored 模型版本的选择，以及加载过程进度。
 
 这是给**人手动操作**的 UI 插件，不向 agent 注册工具；模型加载/卸载由页面按钮触发。
@@ -30,14 +31,16 @@ KV 缓存总量与已用量、模式/GPU、MTP、PID，并提供**加载 / 卸�
 - **模型信息**：已加载时显示模型名、版本（原版 / Uncensored 1.8）、
   **KV 总量**（如 `4,321,181 tokens · 98.48 GiB`，悬停显示 `4.12× 1M` 和每卡 KV 显存）、
   **KV 已用**（如 `0.0% · 0 tokens · 0.00 GiB`）、模式（`双卡 TP=2（GPU 0,1）` 或 `单卡 GPU 1`）、
-  服务地址/PID、MTP。显存、模型路径、日志路径不在面板里显示（日志仍写入磁盘）。
+  服务地址/PID、**投机解码**（运行中的服务显示 `DFlash2 · 每步 7 个草稿` 或 `MTP · 每步 3 个草稿`，
+  方法/草稿数从运行进程的 `--speculative-config` 推断；未加载时显示配置的默认方式，
+  默认 DFlash2；悬停 DFlash2 行显示草稿模型路径）。显存、模型路径、日志路径不在面板里显示（日志仍写入磁盘）。
   - 加载中/未加载时没有 `/metrics`，此时显示待加载模型的上下文（如 `1,048,576 (1M)`）作为回退；
     运行后自动换成 KV 总量/已用。
   - KV 数据来自 vLLM 的 `/metrics`：`vllm:cache_config_info` 提供总 token 容量和 block 几何，
     `vllm:kv_cache_usage_perc` 提供 0..1 的使用率；总 KV 显存来自启动日志的
     `Current kv cache memory in use is X GiB`（每卡）× TP 数。
 - **启动进度**：加载中显示真实日志驱动的阶段和百分比：
-  - 启动进程 → 初始化推理引擎 → 加载主模型权重（含 `n/33 分片`）→ 加载 MTP 权重 →
+  - 启动进程 → 初始化推理引擎 → 加载主模型权重（含 `n/33 分片`）→ 加载草稿权重（MTP 或 DFlash2）→
     捕获 CUDA Graph → 预热 Qwen4 内核 → 启动 HTTP 服务 → 就绪；
   - 进度条下方有已用时间和“首次加载约需 5–6 分钟”的提示。
   - 进度是**按 vLLM 日志里程碑估算**的，不是精确 ETA；`/health` 返回 200 后固定为 100%。
@@ -134,10 +137,15 @@ plugin_manager action=install_bundle target=/home/hong/Documents/deepseek-harnes
 | `bindHost` | `127.0.0.1` | vLLM 监听地址；当前 profile 用 `0.0.0.0` 供局域网访问 |
 | `port` | `8100` | 服务端口（127.0.0.1） |
 | `context` | `1048576` | `--max-model-len` |
-| `mtp` | `3` | MTP 投机 token 数；0 关闭 |
-| `indexShare` | `true` | `QWEN_INDEX_SHARE=1` |
+| `specMethod` | `dflash` | 投机解码方式：`dflash`（默认，2026-12-22 起）或 `mtp`（回退到模型自带 MTP 头） |
+| `draftModel` | `/mnt/nvme/models/Qwen4-35B-A3B-DFlash2` | DFlash2 草稿目录（`specMethod=dflash` 时启动前检查可读） |
+| `dflashTokens` | `7` | 每步草稿 token 数（草稿 block_size=8 = 1 锚 + 7） |
+| `dflashBlockSize` | `2304` | `--block-size`；7 草稿时 QSA ring 需整除 12 行，2304 为实测最小值 |
+| `languageModelOnly` | `true` | DFlash2 时加 `--language-model-only`（纯文本塔，启动更快） |
+| `mtp` | `3` | `specMethod=mtp` 时的 MTP 投机 token 数；0 关闭 |
+| `indexShare` | `true` | `QWEN_INDEX_SHARE=1`（仅 MTP 生效） |
 | `gpuMemory` | `0.90` | `--gpu-memory-utilization` |
-| `seqs` | `4` | `--max-num-seqs` |
+| `seqs` | `4` | `--max-num-seqs`；**`specMethod=dflash` 时强制为 1**（已验证配方） |
 | `batchTokens` | `4096` | `--max-num-batched-tokens` |
 | `moeBackend` | `auto` | `QWEN_MOE_BACKEND` |
 | `pleGpu` | `false` | PLE 表放 GPU（当前实测无收益，默认关） |
@@ -178,6 +186,7 @@ node tools/qwen4ctl.mjs status
 node tools/qwen4ctl.mjs unload
 node tools/qwen4ctl.mjs load --mode single --gpu 1 --model uncensored
 node tools/qwen4ctl.mjs load --mode dual --model original --bind-host 0.0.0.0
+node tools/qwen4ctl.mjs load --mode dual --spec mtp   # 回退 MTP（默认是 dflash）
 node tools/qwen4ctl.mjs status --json
 ```
 
@@ -192,6 +201,11 @@ vLLM KV 指标/日志解析、Host 路由注册与坏请求拒绝、失败状态
 
 ## 已知限制
 
+- **DFlash2 为默认投机解码**（2026-12-22 起，实测见 170hxunlock `logs/345`）：chat 代码/数学/JSON
+  比 MTP 快 20–60%，但**短 raw prose 会慢 10–30%**；需要 MTP 时把 `specMethod` 改回 `mtp`。
+- DFlash2 模式强制 `seqs=1`（已验证配方），并发能力低于 MTP 的 `seqs=4`；草稿模型必须存在
+  （启动前检查，缺失报 `draft_model_missing`）。Uncensored 版本用同一草稿（训练自 base 模型），
+  接受率可能低于原版。
 - 进度是日志里程碑估算；不同 vLLM 版本日志措辞变化时可能停在某个阶段，但 `/health` 成功仍会到 100%。
 - 卸载会中断生成；面板中没有“等待请求结束”模式。
 - 只支持 Linux（依赖 `/proc`、`nvidia-smi`、`ss`/`lsof` 和本机脚本）。

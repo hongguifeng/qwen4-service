@@ -1,6 +1,6 @@
 {
   "meta": {
     "title": "Qwen4 service",
-    "description": "Shows a compact "Model" pill with a status dot in the composer dock; opening it reveals the loaded model's name and version (Original or Uncensored 1.8), KV cache total/used, mode/GPU, MTP, VRAM, startup progress, and load/unload controls. Supports single-GPU (GPU 0 or 1), dual-GPU TP=2, and switching between the Original and Uncensored 1.8 checkpoints. Loading takes about 5-6 minutes and continues in the background if the panel is closed; unloading interrupts active generation."
+    "description": "Shows a compact 'Model' pill with a status dot in the composer dock; opening it reveals the loaded model's name and version (Original or Uncensored 1.8), speculative decoding (DFlash2 by default, MTP fallback), KV cache total/used, mode/GPU, VRAM, startup progress, and load/unload controls. Supports single-GPU (GPU 0 or 1), dual-GPU TP=2, and switching between the Original and Uncensored 1.8 checkpoints. Loading takes about 5-6 minutes and continues in the background if the panel is closed; unloading interrupts active generation."
   }
 }

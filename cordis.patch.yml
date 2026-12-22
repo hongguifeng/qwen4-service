@@ -23,6 +23,15 @@
         bindHost: 0.0.0.0
         port: 8100
         context: 1048576
+        # Speculative decoding: DFlash2 by default (2026-12-22, see
+        # logs/345 in 170hxunlock). Set specMethod: mtp to fall back to the
+        # built-in MTP head. DFlash2 forces seqs=1, block size 2304 and a
+        # BF16 draft KV cache of its own; the MTP fallback keeps seqs/mtp below.
+        specMethod: dflash
+        draftModel: /mnt/nvme/models/Qwen4-35B-A3B-DFlash2
+        dflashTokens: 7
+        dflashBlockSize: 2304
+        languageModelOnly: true
         mtp: 3
         indexShare: true
         gpuMemory: 0.90
